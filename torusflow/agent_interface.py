@@ -1,0 +1,69 @@
+"""A2A integration layer exposing the ISOAN agent."""
+
+from __future__ import annotations
+
+from typing import Any, Dict, Optional
+
+from python_a2a import A2AServer, TaskState, TaskStatus
+
+from torusflow.isoan_agent import ISOANAgent
+
+
+class TorusFlowA2AServer(A2AServer):
+    """Bridges the ISOAN agent with the python-a2a protocol."""
+
+    def __init__(self, *, agent: Optional[ISOANAgent] = None, **kwargs: Any) -> None:
+        self._isoan = agent or ISOANAgent()
+        metadata = self._isoan.a2a_metadata()
+        super().__init__(
+            name=metadata.get("name"),
+            description=metadata.get("description"),
+            version=metadata.get("version"),
+            **kwargs,
+        )
+
+    # Entry points ---------------------------------------------------------
+    def handle_task(self, task):  # type: ignore[override]
+        metadata = task.metadata or {}
+        if task.metadata is None:
+            task.metadata = metadata
+        task_type = metadata.get("type", "query")
+        if task_type != "query":
+            raise ValueError(f"Unsupported task type: {task_type}")
+
+        user_query = self._extract_text(task.message)
+        response = self._isoan.query(user_query, conversation_id=metadata.get("conversation_id"))
+        task.status = TaskStatus(state=TaskState.COMPLETED)
+        task.metadata["conversation_id"] = response.conversation_id
+        metadata["conversation_id"] = response.conversation_id
+        task.artifacts = [
+            {
+                "parts": [
+                    {"type": "text", "text": response.answer},
+                    {
+                        "type": "text",
+                        "text": f"conversation_id={response.conversation_id}",
+                    },
+                ]
+            }
+        ]
+        return task
+
+    # Helpers --------------------------------------------------------------
+    def _extract_text(self, message: Optional[Dict[str, Any]]) -> str:
+        if not message:
+            return ""
+        if isinstance(message, dict):
+            if "parts" in message:
+                for part in message["parts"]:
+                    if isinstance(part, dict) and part.get("type") == "text":
+                        return str(part.get("text", ""))
+            content = message.get("content")
+            if isinstance(content, dict):
+                if "text" in content:
+                    return str(content.get("text", ""))
+                if "message" in content:
+                    return str(content.get("message", ""))
+            if "text" in message:
+                return str(message.get("text", ""))
+        return str(message)

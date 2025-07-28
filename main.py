@@ -1,21 +1,18 @@
-"""Minimal entry point for TorusFlow placeholder interaction."""
+"""Entry point for running the TorusFlow ISOAN agent server."""
 
 from __future__ import annotations
 
+import os
 
-def format_response(user_input: str) -> str:
-    """Produce a simple placeholder message for the supplied input."""
+from python_a2a import run_server
 
-    content = (user_input or "").strip()
-    if not content:
-        content = "<no input>"
-    return f"TorusFlow placeholder response: {content}"
+from torusflow.agent_interface import TorusFlowA2AServer
 
 
 def main() -> None:
-    """Emit a placeholder message when executed as a script."""
-
-    print(format_response(""))
+    port = int(os.environ.get("TORUSFLOW_PORT", "5000"))
+    server = TorusFlowA2AServer(url=f"http://localhost:{port}")
+    run_server(server, port=port)
 
 
 if __name__ == "__main__":
