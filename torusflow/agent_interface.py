@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, Dict, Optional
 
 from python_a2a import A2AServer, TaskState, TaskStatus
@@ -35,7 +36,9 @@ class TorusFlowA2AServer(A2AServer):
         response = self._isoan.query(user_query, conversation_id=metadata.get("conversation_id"))
         task.status = TaskStatus(state=TaskState.COMPLETED)
         task.metadata["conversation_id"] = response.conversation_id
+        task.metadata["agents_consulted"] = response.agents_consulted
         metadata["conversation_id"] = response.conversation_id
+        metadata["agents_consulted"] = response.agents_consulted
         task.artifacts = [
             {
                 "parts": [
@@ -67,3 +70,9 @@ class TorusFlowA2AServer(A2AServer):
             if "text" in message:
                 return str(message.get("text", ""))
         return str(message)
+
+    def conversation_history(self, conversation_id: str) -> str:
+        record = self._isoan.conversation_record(conversation_id)
+        if not record:
+            return json.dumps({"conversation_id": conversation_id, "status": "missing"}, indent=2)
+        return json.dumps(record, indent=2)
