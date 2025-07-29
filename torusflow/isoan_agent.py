@@ -1,10 +1,13 @@
-"""Legacy ISOAN stub before the Torus network integration."""
+"""Lightweight ISOAN agent used before the Runner/Optimizer stack."""
 
 from __future__ import annotations
 
+import json
 import uuid
-from dataclasses import dataclass
-from typing import Dict, Optional
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional
+
+from torusflow import fake_torus
 
 
 @dataclass
@@ -13,29 +16,66 @@ class QueryResponse:
 
     conversation_id: str
     answer: str
+    agents_consulted: List[str] = field(default_factory=list)
 
 
 DEFAULT_AGENT_NAME = "TorusFlow ISOAN"
-DEFAULT_AGENT_DESCRIPTION = "Legacy ISOAN stub with no Torus connectivity."
-DEFAULT_AGENT_VERSION = "0.0.5"
+DEFAULT_AGENT_DESCRIPTION = "Simplified ISOAN stub that fans queries to local agents."
+DEFAULT_AGENT_VERSION = "0.1.0"
 
 
 class ISOANAgent:
-    """Earlier ISOAN implementation that cannot reach the Torus network."""
+    """Earlier ISOAN implementation that fans queries to the fake Torus network."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, accessible_agents: Optional[List[str]] = None) -> None:
+        self._accessible_agents = list(accessible_agents or self._default_agents())
+        self._conversations: Dict[str, List[str]] = {}
         self._agent_name = DEFAULT_AGENT_NAME
         self._agent_description = DEFAULT_AGENT_DESCRIPTION
         self._agent_version = DEFAULT_AGENT_VERSION
 
-    def query(self, user_query: str, *, conversation_id: Optional[str] = None) -> QueryResponse:
+    def query(
+        self,
+        user_query: str,
+        *,
+        conversation_id: Optional[str] = None,
+    ) -> QueryResponse:
         conversation_id = conversation_id or str(uuid.uuid4())
-        rendered_query = user_query.strip() if user_query else "<no query provided>"
-        answer = (
-            "ISOAN legacy mode active. The Torus integration was rolled back, "
-            f"so no external agents were consulted. Query received: {rendered_query}"
+        record = self._conversations.setdefault(conversation_id, [])
+        record.append(user_query)
+
+        answers: List[str] = []
+        consulted: List[str] = []
+        for agent_name in self._accessible_agents:
+            try:
+                payload, metadata = fake_torus.invoke_agent(agent_name, {"message": user_query})
+            except KeyError:
+                answers.append(f"{agent_name}: unavailable")
+                continue
+            consulted.append(agent_name)
+            formatted_payload = self._format_payload(payload)
+            answers.append(f"{agent_name}: {formatted_payload}")
+            weight = metadata.get("weight") if isinstance(metadata, dict) else None
+            if weight is not None:
+                answers[-1] += f" (weight={weight})"
+        if not answers:
+            answers.append("No Torus agents available.")
+
+        combined_answer = "\n".join(answers)
+        return QueryResponse(
+            conversation_id=conversation_id,
+            answer=combined_answer,
+            agents_consulted=consulted,
         )
-        return QueryResponse(conversation_id=conversation_id, answer=answer)
+
+    def conversation_record(self, conversation_id: str) -> Optional[Dict[str, List[str]]]:
+        queries = self._conversations.get(conversation_id)
+        if not queries:
+            return None
+        return {
+            "conversation_id": conversation_id,
+            "queries": list(queries),
+        }
 
     def a2a_metadata(self) -> Dict[str, str]:
         return {
@@ -43,6 +83,28 @@ class ISOANAgent:
             "description": self._agent_description,
             "version": self._agent_version,
         }
+
+    def set_agent_identity(self, *, name: Optional[str] = None, description: Optional[str] = None, version: Optional[str] = None) -> None:
+        if name:
+            self._agent_name = name
+        if description:
+            self._agent_description = description
+        if version:
+            self._agent_version = version
+
+    def set_accessible_agents(self, agents: List[str]) -> None:
+        self._accessible_agents = list(agents)
+
+    def _format_payload(self, payload) -> str:
+        if isinstance(payload, (dict, list)):
+            return json.dumps(payload, sort_keys=True)
+        return str(payload)
+
+    def _default_agents(self) -> List[str]:
+        catalogue = fake_torus.list_agents()
+        if not catalogue:
+            return []
+        return list(catalogue.keys())
 
 
 __all__ = [
