@@ -19,6 +19,14 @@ class QueryResponse:
     agents_consulted: List[str] = field(default_factory=list)
 
 
+@dataclass
+class FeedbackResponse:
+    """Acknowledgement returned after recording feedback."""
+
+    conversation_id: str
+    reply: str
+
+
 DEFAULT_AGENT_NAME = "TorusFlow ISOAN"
 DEFAULT_AGENT_DESCRIPTION = "Simplified ISOAN stub that fans queries to local agents."
 DEFAULT_AGENT_VERSION = "0.1.0"
@@ -29,7 +37,7 @@ class ISOANAgent:
 
     def __init__(self, *, accessible_agents: Optional[List[str]] = None) -> None:
         self._accessible_agents = list(accessible_agents or self._default_agents())
-        self._conversations: Dict[str, List[str]] = {}
+        self._conversations: Dict[str, Dict[str, List[str]]] = {}
         self._agent_name = DEFAULT_AGENT_NAME
         self._agent_description = DEFAULT_AGENT_DESCRIPTION
         self._agent_version = DEFAULT_AGENT_VERSION
@@ -41,8 +49,11 @@ class ISOANAgent:
         conversation_id: Optional[str] = None,
     ) -> QueryResponse:
         conversation_id = conversation_id or str(uuid.uuid4())
-        record = self._conversations.setdefault(conversation_id, [])
-        record.append(user_query)
+        record = self._conversations.setdefault(
+            conversation_id,
+            {"queries": [], "feedback": []},
+        )
+        record["queries"].append(user_query)
 
         answers: List[str] = []
         consulted: List[str] = []
@@ -68,13 +79,25 @@ class ISOANAgent:
             agents_consulted=consulted,
         )
 
+    def feedback(self, conversation_id: str, sender: str, message: str) -> FeedbackResponse:
+        record = self._conversations.setdefault(
+            conversation_id,
+            {"queries": [], "feedback": []},
+        )
+        entry = f"{sender}: {message}" if sender else message
+        record["feedback"].append(entry)
+        if self._accessible_agents:
+            fake_torus.record_feedback(self._accessible_agents[0], message, source=sender or "unknown")
+        return FeedbackResponse(conversation_id=conversation_id, reply="Feedback recorded.")
+
     def conversation_record(self, conversation_id: str) -> Optional[Dict[str, List[str]]]:
-        queries = self._conversations.get(conversation_id)
-        if not queries:
+        record = self._conversations.get(conversation_id)
+        if not record:
             return None
         return {
             "conversation_id": conversation_id,
-            "queries": list(queries),
+            "queries": list(record["queries"]),
+            "feedback": list(record["feedback"]),
         }
 
     def a2a_metadata(self) -> Dict[str, str]:
@@ -110,4 +133,5 @@ class ISOANAgent:
 __all__ = [
     "ISOANAgent",
     "QueryResponse",
+    "FeedbackResponse",
 ]

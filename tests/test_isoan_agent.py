@@ -13,3 +13,16 @@ def test_query_returns_combined_answer():
     record = agent.conversation_record(response.conversation_id)
     assert record is not None
     assert record["queries"] == ["Will it rain tomorrow?"]
+
+
+def test_feedback_records_message():
+    agent = ISOANAgent(accessible_agents=["News Agent"])
+    response = agent.query("Give me headlines")
+
+    feedback = agent.feedback(response.conversation_id, "tester", "thanks")
+
+    assert feedback.reply == "Feedback recorded."
+
+    record = agent.conversation_record(response.conversation_id)
+    assert record is not None
+    assert record["feedback"] == ["tester: thanks"]

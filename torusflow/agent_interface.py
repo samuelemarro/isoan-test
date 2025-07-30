@@ -29,9 +29,30 @@ class TorusFlowA2AServer(A2AServer):
         if task.metadata is None:
             task.metadata = metadata
         task_type = metadata.get("type", "query")
-        if task_type != "query":
-            raise ValueError(f"Unsupported task type: {task_type}")
+        if task_type == "feedback":
+            conversation_id = metadata.get("conversation_id")
+            sender = metadata.get("sender", "unknown")
+            message = self._extract_text(task.message)
+            if not conversation_id:
+                raise ValueError("Feedback tasks require a conversation_id in metadata")
+            reply = self._isoan.feedback(conversation_id, sender, message)
+            task.status = TaskStatus(state=TaskState.COMPLETED)
+            task.metadata["conversation_id"] = conversation_id
+            metadata["conversation_id"] = conversation_id
+            task.artifacts = [
+                {
+                    "parts": [
+                        {"type": "text", "text": reply.reply},
+                        {
+                            "type": "text",
+                            "text": f"conversation_id={conversation_id}",
+                        },
+                    ]
+                }
+            ]
+            return task
 
+        # Default to query flow
         user_query = self._extract_text(task.message)
         response = self._isoan.query(user_query, conversation_id=metadata.get("conversation_id"))
         task.status = TaskStatus(state=TaskState.COMPLETED)
