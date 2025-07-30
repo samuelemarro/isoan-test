@@ -1,6 +1,6 @@
 # Configuration
 
-The simplified ISOAN implementation no longer reads external configuration
+The simplified ISOAN implementation reads external configuration
 files. All behaviour is baked into the agent: it fans queries to the built-in
 fake Torus agents (Weather and News) and records basic conversation history.
 
