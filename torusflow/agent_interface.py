@@ -26,8 +26,6 @@ class TorusFlowA2AServer(A2AServer):
     # Entry points ---------------------------------------------------------
     def handle_task(self, task):  # type: ignore[override]
         metadata = task.metadata or {}
-        if task.metadata is None:
-            task.metadata = metadata
         task_type = metadata.get("type", "query")
         if task_type == "feedback":
             conversation_id = metadata.get("conversation_id")
@@ -38,11 +36,10 @@ class TorusFlowA2AServer(A2AServer):
             reply = self._isoan.feedback(conversation_id, sender, message)
             task.status = TaskStatus(state=TaskState.COMPLETED)
             task.metadata["conversation_id"] = conversation_id
-            metadata["conversation_id"] = conversation_id
             task.artifacts = [
                 {
                     "parts": [
-                        {"type": "text", "text": reply.reply},
+                        {"type": "text", "text": reply.reply or ""},
                         {
                             "type": "text",
                             "text": f"conversation_id={conversation_id}",
@@ -57,9 +54,8 @@ class TorusFlowA2AServer(A2AServer):
         response = self._isoan.query(user_query, conversation_id=metadata.get("conversation_id"))
         task.status = TaskStatus(state=TaskState.COMPLETED)
         task.metadata["conversation_id"] = response.conversation_id
-        task.metadata["agents_consulted"] = response.agents_consulted
-        metadata["conversation_id"] = response.conversation_id
-        metadata["agents_consulted"] = response.agents_consulted
+        task.metadata["runner_trace_size"] = len(response.runner_trace)
+        task.metadata["optimizer_trace_size"] = len(response.optimizer_trace)
         task.artifacts = [
             {
                 "parts": [

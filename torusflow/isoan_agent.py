@@ -1,137 +1,215 @@
-"""Lightweight ISOAN agent used before the Runner/Optimizer stack."""
+"""High-level ISOAN agent composed of Runner and Optimizer."""
 
 from __future__ import annotations
 
-import json
+import os
 import uuid
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from dataclasses import dataclass
+from typing import Any, Dict, Iterable, List, Mapping, Optional
 
-from torusflow import fake_torus
+from langchain.tools import Tool
+
+from torusflow.config import (
+    AgentConfig,
+    load_agent_config,
+    load_agent_config_from_mapping,
+    merge_agent_configs,
+)
+from torusflow.optimizer import OptimizerAgent, OptimizerOutcome
+from torusflow.runner import RunnerAgent, RunnerResult
+from torusflow.state import SharedStateManager
+from torusflow.models import ConversationRepository
 
 
 @dataclass
 class QueryResponse:
-    """Minimal response for a user query."""
-
     conversation_id: str
     answer: str
-    agents_consulted: List[str] = field(default_factory=list)
+    runner_trace: List[Dict[str, Any]]
+    optimizer_trace: List[Dict[str, Any]]
+    raw_runner: Dict[str, Any]
+    raw_optimizer: Dict[str, Any]
 
 
 @dataclass
 class FeedbackResponse:
-    """Acknowledgement returned after recording feedback."""
-
     conversation_id: str
     reply: str
 
 
-DEFAULT_AGENT_NAME = "TorusFlow ISOAN"
-DEFAULT_AGENT_DESCRIPTION = "Simplified ISOAN stub that fans queries to local agents."
-DEFAULT_AGENT_VERSION = "0.1.0"
+DEFAULT_AGENT_NAME = "TorusFlow ISOAN Agent"
+DEFAULT_AGENT_DESCRIPTION = "Canonical TorusFlow agent exposing query and feedback endpoints."
+DEFAULT_AGENT_VERSION = "0.2.0"
+DEFAULT_HEARTBEAT_INTERVAL = 600
 
 
 class ISOANAgent:
-    """Earlier ISOAN implementation that fans queries to the fake Torus network."""
+    """Coordinates Runner and Optimizer interactions."""
 
-    def __init__(self, *, accessible_agents: Optional[List[str]] = None) -> None:
-        self._accessible_agents = list(accessible_agents or self._default_agents())
-        self._conversations: Dict[str, Dict[str, List[str]]] = {}
+    def __init__(
+        self,
+        *,
+        state_manager: Optional[SharedStateManager] = None,
+        conversation_repository: Optional[ConversationRepository] = None,
+        config_path: Optional[str] = None,
+        config: Optional[object] = None,
+        config_overrides: Optional[object] = None,
+        runner_extra_tools: Optional[Iterable[Tool]] = None,
+        optimizer_extra_tools: Optional[Iterable[Tool]] = None,
+    ) -> None:
+        self._state_manager = state_manager or SharedStateManager()
+        self._conversation_repo = conversation_repository or ConversationRepository()
+
         self._agent_name = DEFAULT_AGENT_NAME
         self._agent_description = DEFAULT_AGENT_DESCRIPTION
         self._agent_version = DEFAULT_AGENT_VERSION
+        self._heartbeat_interval = DEFAULT_HEARTBEAT_INTERVAL
+
+        resolved_config = config_path or os.getenv("TORUSFLOW_CONFIG")
+
+        # Start from an empty config so we can merge file-based, default, and runtime overrides.
+        merged = AgentConfig()
+
+        if resolved_config:
+            merged = merge_agent_configs(merged, load_agent_config(resolved_config))
+
+        if config is not None:
+            if isinstance(config, AgentConfig):
+                merged = merge_agent_configs(merged, config)
+            elif isinstance(config, Mapping):
+                merged = merge_agent_configs(merged, load_agent_config_from_mapping(config))
+            else:
+                raise TypeError("config must be an AgentConfig or mapping")
+
+        if config_overrides is not None:
+            if isinstance(config_overrides, AgentConfig):
+                merged = merge_agent_configs(merged, config_overrides)
+            elif isinstance(config_overrides, Mapping):
+                merged = merge_agent_configs(merged, load_agent_config_from_mapping(config_overrides))
+            else:
+                raise TypeError("config_overrides must be an AgentConfig or mapping")
+
+        self._apply_agent_config(
+            merged,
+            allow_state_updates=not self._state_manager.has_persisted_state(),
+        )
+
+        if merged.heartbeat_interval_defined and merged.heartbeat_interval is not None:
+            self._heartbeat_interval = merged.heartbeat_interval
+
+        runner_model_settings = self._extract_model_settings(
+            model=merged.runner_model,
+            kwargs=merged.runner_kwargs,
+        )
+        optimizer_model_settings = self._extract_model_settings(
+            model=merged.optimizer_model,
+            kwargs=merged.optimizer_kwargs,
+        )
+
+        runner_settings = runner_model_settings or None
+        optimizer_settings = optimizer_model_settings or None
+
+        self._runner = RunnerAgent(
+            state_manager=self._state_manager,
+            conversation_repository=self._conversation_repo,
+            extra_tools=runner_extra_tools,
+            model_config=runner_settings,
+        )
+        self._optimizer = OptimizerAgent(
+            state_manager=self._state_manager,
+            conversation_repository=self._conversation_repo,
+            extra_tools=optimizer_extra_tools,
+            model_config=optimizer_settings,
+        )
 
     def query(
         self,
         user_query: str,
         *,
         conversation_id: Optional[str] = None,
+        metadata: Optional[Dict[str, Any]] = None,
     ) -> QueryResponse:
         conversation_id = conversation_id or str(uuid.uuid4())
-        record = self._conversations.setdefault(
+        runner_result: RunnerResult = self._runner.query(
             conversation_id,
-            {"queries": [], "feedback": []},
+            user_query,
+            metadata=metadata,
         )
-        record["queries"].append(user_query)
-
-        answers: List[str] = []
-        consulted: List[str] = []
-        for agent_name in self._accessible_agents:
-            try:
-                payload, metadata = fake_torus.invoke_agent(agent_name, {"message": user_query})
-            except KeyError:
-                answers.append(f"{agent_name}: unavailable")
-                continue
-            consulted.append(agent_name)
-            formatted_payload = self._format_payload(payload)
-            answers.append(f"{agent_name}: {formatted_payload}")
-            weight = metadata.get("weight") if isinstance(metadata, dict) else None
-            if weight is not None:
-                answers[-1] += f" (weight={weight})"
-        if not answers:
-            answers.append("No Torus agents available.")
-
-        combined_answer = "\n".join(answers)
+        optimizer_outcome: OptimizerOutcome = self._optimizer.observe_runner_trace(
+            conversation_id,
+            runner_result.trace,
+        )
         return QueryResponse(
             conversation_id=conversation_id,
-            answer=combined_answer,
-            agents_consulted=consulted,
+            answer=runner_result.answer,
+            runner_trace=runner_result.trace,
+            optimizer_trace=optimizer_outcome.trace,
+            raw_runner=runner_result.raw,
+            raw_optimizer=optimizer_outcome.raw,
         )
 
-    def feedback(self, conversation_id: str, sender: str, message: str) -> FeedbackResponse:
-        record = self._conversations.setdefault(
-            conversation_id,
-            {"queries": [], "feedback": []},
-        )
-        entry = f"{sender}: {message}" if sender else message
-        record["feedback"].append(entry)
-        if self._accessible_agents:
-            fake_torus.record_feedback(self._accessible_agents[0], message, source=sender or "unknown")
-        return FeedbackResponse(conversation_id=conversation_id, reply="Feedback recorded.")
+    def feedback(
+        self,
+        conversation_id: str,
+        sender: str,
+        message: str,
+    ) -> FeedbackResponse:
+        reply = self._optimizer.handle_feedback(conversation_id, sender, message)
+        return FeedbackResponse(conversation_id=conversation_id, reply=reply)
 
-    def conversation_record(self, conversation_id: str) -> Optional[Dict[str, List[str]]]:
-        record = self._conversations.get(conversation_id)
-        if not record:
-            return None
-        return {
-            "conversation_id": conversation_id,
-            "queries": list(record["queries"]),
-            "feedback": list(record["feedback"]),
-        }
+    def heartbeat(self) -> OptimizerOutcome:
+        return self._optimizer.periodic_check()
+
+    def conversation_record(self, conversation_id: str) -> Optional[Dict[str, Any]]:
+        record = self._conversation_repo.load(conversation_id)
+        return record.to_dict() if record else None
 
     def a2a_metadata(self) -> Dict[str, str]:
+        """Return metadata consumed by the python-a2a server wrapper."""
         return {
             "name": self._agent_name,
             "description": self._agent_description,
             "version": self._agent_version,
         }
 
-    def set_agent_identity(self, *, name: Optional[str] = None, description: Optional[str] = None, version: Optional[str] = None) -> None:
-        if name:
-            self._agent_name = name
-        if description:
-            self._agent_description = description
-        if version:
-            self._agent_version = version
+    @property
+    def heartbeat_interval(self) -> float:
+        return self._heartbeat_interval
 
-    def set_accessible_agents(self, agents: List[str]) -> None:
-        self._accessible_agents = list(agents)
+    def _apply_agent_config(self, cfg: AgentConfig, *, allow_state_updates: bool) -> None:
+        if cfg.agent_name:
+            self._agent_name = cfg.agent_name
+        if cfg.agent_description:
+            self._agent_description = cfg.agent_description
+        if cfg.agent_version:
+            self._agent_version = cfg.agent_version
 
-    def _format_payload(self, payload) -> str:
-        if isinstance(payload, (dict, list)):
-            return json.dumps(payload, sort_keys=True)
-        return str(payload)
+        if allow_state_updates:
+            if cfg.guidance:
+                self._state_manager.update_guidance(cfg.guidance)
+            if cfg.description:
+                self._state_manager.update_description(cfg.description)
+            if cfg.user_guidance:
+                self._state_manager.update_user_guidance(cfg.user_guidance)
+            if cfg.accessible_agents:
+                self._state_manager.set_accessible_agents(cfg.accessible_agents)
 
-    def _default_agents(self) -> List[str]:
-        catalogue = fake_torus.list_agents()
-        if not catalogue:
-            return []
-        return list(catalogue.keys())
+        if cfg.whitelist_defined or cfg.blacklist_defined or cfg.static_agent_list_defined:
+            self._state_manager.update_access_policy(
+                whitelist=cfg.whitelist if cfg.whitelist_defined else None,
+                blacklist=cfg.blacklist if cfg.blacklist_defined else None,
+                static_agent_list=cfg.static_agent_list if cfg.static_agent_list_defined else None,
+            )
 
-
-__all__ = [
-    "ISOANAgent",
-    "QueryResponse",
-    "FeedbackResponse",
-]
+    def _extract_model_settings(
+        self,
+        *,
+        model: Optional[str],
+        kwargs: Optional[Mapping[str, object]] = None,
+    ) -> Dict[str, Any]:
+        settings: Dict[str, Any] = {}
+        if model:
+            settings["model"] = model
+        if kwargs:
+            settings["kwargs"] = dict(kwargs)
+        return settings
