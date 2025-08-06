@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional
 
 from torusflow.models import utcnow
+from torusflow.storage import JSONFileStore
 
 
 @dataclass(slots=True)
@@ -31,24 +32,29 @@ class MemoryEntry:
 
 
 class LongTermMemory:
-    """In-memory long-term memory keyed by path identifier."""
+    """JSON-backed memory store with append-only semantics."""
 
-    _STORES: Dict[str, List[Dict[str, object]]] = {}
+    def __init__(self, path: str = "long_term_memory.json") -> None:
+        from pathlib import Path
 
-    def __init__(self, path: str = "long_term_memory") -> None:
-        self._key = path or "long_term_memory"
-        self._records = self._STORES.setdefault(self._key, [])
+        self._store = JSONFileStore(Path(path).expanduser())
 
     def append(self, content: str, *, tags: Optional[Iterable[str]] = None) -> MemoryEntry:
         entry = MemoryEntry(timestamp=utcnow(), content=content, tags=list(tags or []))
-        self._records.append(entry.to_dict())
+        payload = self._store.read(default={})
+        records = payload.get("entries") or []
+        records.append(entry.to_dict())
+        payload["entries"] = records
+        self._store.write(payload)
         return entry
 
     def list_entries(self, *, limit: Optional[int] = None) -> List[MemoryEntry]:
-        entries = [MemoryEntry.from_dict(item) for item in self._records]
+        payload = self._store.read(default={})
+        records = payload.get("entries") or []
+        entries = [MemoryEntry.from_dict(item) for item in records]
         if limit is not None:
             return entries[-limit:]
         return entries
 
     def clear(self) -> None:
-        self._records.clear()
+        self._store.write({"entries": []})
