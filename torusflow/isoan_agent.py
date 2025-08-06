@@ -18,7 +18,7 @@ from torusflow.config import (
 from torusflow.optimizer import OptimizerAgent, OptimizerOutcome
 from torusflow.runner import RunnerAgent, RunnerResult
 from torusflow.state import SharedStateManager
-from torusflow.models import ConversationRepository
+from torusflow.storage import ConversationRepository
 
 
 @dataclass

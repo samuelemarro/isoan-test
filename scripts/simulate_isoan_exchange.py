@@ -39,7 +39,7 @@ from torusflow.isoan_agent import ISOANAgent
 from torusflow.models import AgentMetadata
 from torusflow.network import TorusNetworkClient
 from torusflow.state import SharedStateManager
-from torusflow.models import ConversationRepository, SharedStateRepository
+from torusflow.storage import ConversationRepository, SharedStateRepository
 from werkzeug.serving import BaseWSGIServer, make_server
 
 

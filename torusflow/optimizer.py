@@ -10,9 +10,10 @@ from langchain.tools import BaseTool, StructuredTool
 from langgraph.prebuilt import create_react_agent
 
 from torusflow.llm import get_optimizer_model
-from torusflow.models import ConversationRepository, FeedbackRecord, utcnow
+from torusflow.models import FeedbackRecord, utcnow
 from torusflow.network import TorusNetworkClient
 from torusflow.state import SharedStateManager
+from torusflow.storage import ConversationRepository
 
 OPTIMIZER_PROMPT = """You are the Optimizer mini-agent for a TorusFlow ISOAN.
 You receive runner traces and external feedback. Use the available tools to adjust

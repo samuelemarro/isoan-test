@@ -6,8 +6,9 @@ import threading
 from copy import deepcopy
 from typing import Callable, Iterable, List, Optional
 
-from torusflow.models import AgentMetadata, SharedAgentState, SharedStateRepository, utcnow
+from torusflow.models import AgentMetadata, SharedAgentState, utcnow
 from torusflow.network import TorusNetworkClient
+from torusflow.storage import SharedStateRepository
 
 
 class SharedStateManager:

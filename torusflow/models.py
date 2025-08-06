@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import json
-import random
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Iterable, List, Mapping, MutableMapping, Optional
+from typing import Any, Dict, List, Mapping, MutableMapping, Optional
 
 ISO8601 = "%Y-%m-%dT%H:%M:%S.%fZ"
 
@@ -201,85 +199,3 @@ class ConversationRecord:
     def add_annotation(self, note: Mapping[str, Any]) -> None:
         self.annotations.append(dict(note))
         self.updated_at = utcnow()
-
-
-class SharedStateRepository:
-    """In-memory stand-in for the persisted shared state store."""
-
-    def __init__(self, *_args: Any, **_kwargs: Any) -> None:
-        self._state = SharedAgentState()
-
-    def load(self) -> SharedAgentState:
-        # Return a defensive copy so callers cannot mutate internal state by reference.
-        return SharedAgentState.from_dict(self._state.to_dict())
-
-    def save(self, state: SharedAgentState) -> None:
-        self._state = SharedAgentState.from_dict(state.to_dict())
-
-    def has_state(self) -> bool:
-        return bool(self._state.agents)
-
-
-class ConversationRepository:
-    """Simple in-memory repository for conversation records."""
-
-    def __init__(self, *_args: Any, **_kwargs: Any) -> None:
-        self._records: Dict[str, ConversationRecord] = {}
-
-    def save(self, record: ConversationRecord) -> None:
-        self._records[record.conversation_id] = ConversationRecord.from_dict(record.to_dict())
-
-    def load(self, conversation_id: str) -> Optional[ConversationRecord]:
-        record = self._records.get(conversation_id)
-        if not record:
-            return None
-        return ConversationRecord.from_dict(record.to_dict())
-
-    def upsert(self, conversation_id: str, mutate: Callable[[ConversationRecord], None]) -> ConversationRecord:
-        record = self.load(conversation_id)
-        if record is None:
-            record = ConversationRecord(conversation_id=conversation_id, request={})
-        mutate(record)
-        self.save(record)
-        return record
-
-    def list_conversations(self) -> Iterable[str]:
-        return list(self._records.keys())
-
-    def append_feedback(self, conversation_id: str, feedback: FeedbackRecord) -> ConversationRecord:
-        def _mutate(record: ConversationRecord) -> None:
-            record.add_feedback(feedback)
-
-        return self.upsert(conversation_id, _mutate)
-
-    def find_conversations(self, query: str, *, limit: int = 5) -> List[Dict[str, Any]]:
-        query_lower = query.lower()
-        results: List[Dict[str, Any]] = []
-        for conversation_id in sorted(self._records.keys(), reverse=True):
-            record = self._records[conversation_id]
-            payload = record.to_dict()
-            if query_lower in json.dumps(payload).lower():
-                results.append(
-                    {
-                        "conversation_id": conversation_id,
-                        "created_at": payload.get("created_at"),
-                        "updated_at": payload.get("updated_at"),
-                        "request": payload.get("request"),
-                    }
-                )
-            if len(results) >= limit:
-                break
-        return results
-
-    def sample_conversations(self, count: int = 3) -> List[Dict[str, Any]]:
-        if not self._records:
-            return []
-        conversation_ids = list(self._records.keys())
-        chosen = random.sample(conversation_ids, k=min(count, len(conversation_ids)))
-        return [self._records[cid].to_dict() for cid in chosen]
-
-    def annotate_conversation(self, conversation_id: str, annotation: Dict[str, Any]) -> ConversationRecord:
-        def _mutate(record: ConversationRecord) -> None:
-            record.add_annotation(annotation)
-
-        return self.upsert(conversation_id, _mutate)

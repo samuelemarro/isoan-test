@@ -10,9 +10,10 @@ from langgraph.prebuilt import create_react_agent
 
 from torusflow.llm import get_runner_model
 from torusflow.memory import LongTermMemory
-from torusflow.models import ConversationRecord, ConversationRepository
+from torusflow.models import ConversationRecord
 from torusflow.network import TorusNetworkClient
 from torusflow.state import SharedStateManager
+from torusflow.storage import ConversationRepository
 
 RUNNER_PROMPT = """You are the Runner mini-agent inside a TorusFlow ISOAN node.
 You must always pursue the user's goal while respecting optimizer guidance,
