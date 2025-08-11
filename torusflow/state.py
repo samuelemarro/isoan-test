@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import threading
+from contextlib import nullcontext
 from copy import deepcopy
 from typing import Callable, Iterable, List, Optional
 
 from torusflow.models import AgentMetadata, SharedAgentState, utcnow
 from torusflow.network import TorusNetworkClient
 from torusflow.storage import SharedStateRepository
+from torusflow.telemetry import configure_telemetry, get_tracer
 
 
 class SharedStateManager:
@@ -25,6 +27,8 @@ class SharedStateManager:
         self._network = network_client or TorusNetworkClient()
         self._max_accessible_agents = max_accessible_agents
         self._lock = threading.RLock()
+        configure_telemetry()
+        self._tracer = get_tracer("torusflow.state")
 
     def load_state(self) -> SharedAgentState:
         with self._lock:
@@ -43,24 +47,35 @@ class SharedStateManager:
         return self._repo.has_state()
 
     def _bootstrap(self, state: SharedAgentState) -> None:
-        catalog = self._network.list_agents()
-        for metadata in catalog.values():
-            state.ensure_agent(metadata)
-        if not state.guidance:
-            state.guidance = "Follow the user guidance and respect network policies."
-        if not state.user_guidance:
-            state.user_guidance = "Honor the user's intent and constraints supplied at deployment time."
-        if not state.description:
-            state.description = (
-                "Canonical TorusFlow ISOAN agent composed of Runner and Optimizer mini-agents."
-            )
-        if not state.accessible_agents:
-            state.accessible_agents = list(catalog.keys())[: self._max_accessible_agents]
-        state.updated_at = utcnow()
-        self._repo.save(state)
+        span_cm = (
+            self._tracer.start_as_current_span("state.bootstrap")
+            if self._tracer
+            else nullcontext(None)
+        )
+        with span_cm:
+            catalog = self._network.list_agents()
+            for metadata in catalog.values():
+                state.ensure_agent(metadata)
+            if not state.guidance:
+                state.guidance = "Follow the user guidance and respect network policies."
+            if not state.user_guidance:
+                state.user_guidance = "Honor the user's intent and constraints supplied at deployment time."
+            if not state.description:
+                state.description = (
+                    "Canonical TorusFlow ISOAN agent composed of Runner and Optimizer mini-agents."
+                )
+            if not state.accessible_agents:
+                state.accessible_agents = list(catalog.keys())[: self._max_accessible_agents]
+            state.updated_at = utcnow()
+            self._repo.save(state)
 
     def mutate_state(self, mutator: Callable[[SharedAgentState], None]) -> SharedAgentState:
-        with self._lock:
+        span_cm = (
+            self._tracer.start_as_current_span("state.mutate")
+            if self._tracer
+            else nullcontext(None)
+        )
+        with self._lock, span_cm:
             state = self._repo.load()
             if not state.agents:
                 self._bootstrap(state)
