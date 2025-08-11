@@ -6,7 +6,7 @@ flows without wiring TorusFlow into a larger stack.
 ## `simulate_isoan_exchange.py`
 
 Spin up two ISOAN agents on separate ports and run a full query → feedback loop.
-This is useful for validating end-to-end flows and ensuring configuration files
+This is useful for validating telemetry output and ensuring configuration files
 are honoured end-to-end.
 
 ```
@@ -39,7 +39,7 @@ environments.
 
 ## `run_root_server.py`
 
-Starts the root probe server which periodically sends fixed
+Starts the telemetry-aware root probe server which periodically sends fixed
 queries to the canonical ISOAN agent, stores the responses, and triggers
 heartbeat maintenance.
 

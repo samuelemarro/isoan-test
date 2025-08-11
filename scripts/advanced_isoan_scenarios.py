@@ -18,7 +18,7 @@ def main() -> None:
     config_overrides = {
         "agent": {
             "name": "Research Scout",
-            "description": "Root agent tuned for operational investigations.",
+            "description": "Root agent tuned for telemetry investigations.",
             "version": "1.2.0",
         },
         "models": {
@@ -42,7 +42,7 @@ def main() -> None:
     agent = ISOANAgent(config_overrides=config_overrides)
 
     prompts = [
-        "Summarise recent operational activity.",
+        "Summarise recent telemetry-related activity.",
         "List any outstanding optimisation concerns.",
         "Explain how guidance has evolved over time.",
     ]

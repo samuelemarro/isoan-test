@@ -15,8 +15,8 @@ from torusflow.root_server import RootProbeServer
 
 DEFAULT_QUERIES = [
     {
-        "id": "status-report",
-        "prompt": "Provide a concise summary of the most recent observations and optimiser actions.",
+        "id": "telemetry-status",
+        "prompt": "Provide a concise summary of the last telemetry observations and optimiser actions.",
     },
     {
         "id": "guidance-check",

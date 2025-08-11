@@ -20,7 +20,7 @@ from torusflow.isoan_agent import ISOANAgent
 
 def build_runner_tools() -> list[Tool]:
     def diagnostics(_: str) -> str:
-        return "Runner diagnostics: cache healthy, no anomalies detected."
+        return "Runner diagnostics: cache healthy, telemetry steady."
 
     return [
         Tool(

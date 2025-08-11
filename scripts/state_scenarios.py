@@ -42,11 +42,11 @@ def main() -> None:
     register_agent(
         {
             "name": "Analytics Agent",
-            "description": "Summarises optimisation metrics and recent activity.",
+            "description": "Summarises telemetry and optimisation metrics.",
             "capabilities": ["analytics", "report"],
         },
         handler=lambda payload: {
-            "summary": "Systems steady.",
+            "summary": "Telemetry steady.",
             "input": payload.get("message"),
         },
     )
@@ -56,7 +56,7 @@ def main() -> None:
 
     # Run a query using the updated configuration to observe behaviour.
     agent = ISOANAgent(state_manager=manager)
-    response = agent.query("Provide a quick status update on optimisation trends.")
+    response = agent.query("Provide a quick status update on telemetry trends.")
     print("\nRunner answer:")
     print(response.answer)
     print("\nTrace snapshot:")
