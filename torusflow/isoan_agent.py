@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import uuid
-from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 
@@ -20,7 +19,6 @@ from torusflow.optimizer import OptimizerAgent, OptimizerOutcome
 from torusflow.runner import RunnerAgent, RunnerResult
 from torusflow.state import SharedStateManager
 from torusflow.storage import ConversationRepository
-from torusflow.telemetry import configure_telemetry, get_tracer
 
 
 @dataclass
@@ -59,8 +57,6 @@ class ISOANAgent:
         runner_extra_tools: Optional[Iterable[Tool]] = None,
         optimizer_extra_tools: Optional[Iterable[Tool]] = None,
     ) -> None:
-        configure_telemetry()
-        self._tracer = get_tracer("torusflow.isoan")
         self._state_manager = state_manager or SharedStateManager()
         self._conversation_repo = conversation_repository or ConversationRepository()
 
@@ -134,23 +130,15 @@ class ISOANAgent:
         metadata: Optional[Dict[str, Any]] = None,
     ) -> QueryResponse:
         conversation_id = conversation_id or str(uuid.uuid4())
-        span_cm = (
-            self._tracer.start_as_current_span("isoan.query")
-            if self._tracer
-            else nullcontext(None)
+        runner_result: RunnerResult = self._runner.query(
+            conversation_id,
+            user_query,
+            metadata=metadata,
         )
-        with span_cm as span:
-            if span is not None:
-                span.set_attribute("conversation_id", conversation_id)
-            runner_result: RunnerResult = self._runner.query(
-                conversation_id,
-                user_query,
-                metadata=metadata,
-            )
-            optimizer_outcome: OptimizerOutcome = self._optimizer.observe_runner_trace(
-                conversation_id,
-                runner_result.trace,
-            )
+        optimizer_outcome: OptimizerOutcome = self._optimizer.observe_runner_trace(
+            conversation_id,
+            runner_result.trace,
+        )
         return QueryResponse(
             conversation_id=conversation_id,
             answer=runner_result.answer,
@@ -166,26 +154,11 @@ class ISOANAgent:
         sender: str,
         message: str,
     ) -> FeedbackResponse:
-        span_cm = (
-            self._tracer.start_as_current_span("isoan.feedback")
-            if self._tracer
-            else nullcontext(None)
-        )
-        with span_cm as span:
-            if span is not None:
-                span.set_attribute("conversation_id", conversation_id)
-                span.set_attribute("sender", sender)
-            reply = self._optimizer.handle_feedback(conversation_id, sender, message)
+        reply = self._optimizer.handle_feedback(conversation_id, sender, message)
         return FeedbackResponse(conversation_id=conversation_id, reply=reply)
 
     def heartbeat(self) -> OptimizerOutcome:
-        span_cm = (
-            self._tracer.start_as_current_span("isoan.heartbeat")
-            if self._tracer
-            else nullcontext(None)
-        )
-        with span_cm:
-            return self._optimizer.periodic_check()
+        return self._optimizer.periodic_check()
 
     def conversation_record(self, conversation_id: str) -> Optional[Dict[str, Any]]:
         record = self._conversation_repo.load(conversation_id)

@@ -40,7 +40,6 @@ from torusflow.models import AgentMetadata
 from torusflow.network import TorusNetworkClient
 from torusflow.state import SharedStateManager
 from torusflow.storage import ConversationRepository, SharedStateRepository
-from torusflow.telemetry import configure_telemetry, inject_trace_headers
 from werkzeug.serving import BaseWSGIServer, make_server
 
 
@@ -60,7 +59,6 @@ class RunningAgent:
 
 
 def build_isoan_agent(name: str, port: int, data_dir: Path) -> RunningAgent:
-    configure_telemetry(enable_console_exporter=False)
     state_repo = SharedStateRepository(base_dir=data_dir)
     convo_repo = ConversationRepository(base_dir=data_dir)
     state_manager = SharedStateManager(state_repository=state_repo)
@@ -124,14 +122,6 @@ def register_proxy(agent_name: str, port: int) -> Callable[[Dict[str, object]], 
             text = str(message_obj)
 
         metadata: Dict[str, object] = {"type": "query"}
-        telemetry_carrier = payload.get("telemetry") if isinstance(payload, dict) else None
-        if isinstance(telemetry_carrier, dict) and telemetry_carrier:
-            metadata["telemetry"] = telemetry_carrier
-        else:
-            injected = inject_trace_headers()
-            if injected:
-                metadata["telemetry"] = injected
-
         print(f"Proxying message to {agent_name}:", text, "which is at port", port)
         task = asyncio.run(
             send_task(
