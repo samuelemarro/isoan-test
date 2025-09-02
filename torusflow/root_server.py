@@ -8,7 +8,10 @@ import time
 from pathlib import Path
 from typing import Iterable, Mapping, Optional, Sequence
 
+from contextlib import nullcontext
+
 from torusflow.isoan_agent import ISOANAgent
+from torusflow.telemetry import configure_telemetry, get_tracer, record_event
 
 _DEFAULT_LOG_PATH = Path("./.torusflow/root_probes.jsonl")
 
@@ -24,7 +27,9 @@ class RootProbeServer:
         interval: Optional[float] = None,
         log_path: Optional[Path] = None,
     ) -> None:
+        configure_telemetry()
         self._isoan = isoan or ISOANAgent()
+        self._tracer = get_tracer("torusflow.root")
         self._queries = list(queries or [])
         self._interval = interval or self._isoan.heartbeat_interval
         self._log_path = (log_path or _DEFAULT_LOG_PATH).expanduser()
@@ -44,26 +49,45 @@ class RootProbeServer:
 
     def run_once(self) -> None:
         """Execute a single probe cycle."""
-        results = []
-        for probe in self._queries:
-            prompt = probe.get("prompt")
-            probe_id = probe.get("id") or prompt[:32]
-            if not prompt:
-                continue
-            response = self._isoan.query(prompt, metadata={"probe_id": probe_id})
-            record = {
-                "probe_id": probe_id,
-                "prompt": prompt,
-                "conversation_id": response.conversation_id,
-                "answer": response.answer,
-                "runner_trace_size": len(response.runner_trace),
-                "optimizer_trace_size": len(response.optimizer_trace),
-                "timestamp": time.time(),
-            }
-            results.append(record)
-        if results:
-            self._persist(results)
-        self._isoan.heartbeat()
+        span_cm = (
+            self._tracer.start_as_current_span("root.probe_cycle")
+            if self._tracer
+            else nullcontext(None)
+        )
+        with span_cm:
+            results = []
+            for probe in self._queries:
+                prompt = probe.get("prompt")
+                probe_id = probe.get("id") or prompt[:32]
+                if not prompt:
+                    continue
+                response = self._isoan.query(prompt, metadata={"probe_id": probe_id})
+                record = {
+                    "probe_id": probe_id,
+                    "prompt": prompt,
+                    "conversation_id": response.conversation_id,
+                    "answer": response.answer,
+                    "runner_trace_size": len(response.runner_trace),
+                    "optimizer_trace_size": len(response.optimizer_trace),
+                    "timestamp": time.time(),
+                }
+                results.append(record)
+                record_event(
+                    "root.probe",
+                    {
+                        "probe_id": probe_id,
+                        "conversation_id": response.conversation_id,
+                        "answer_size": len(response.answer),
+                    },
+                )
+            if results:
+                self._persist(results)
+            # Run optimizer maintenance after probes
+            outcome = self._isoan.heartbeat()
+            record_event(
+                "root.heartbeat",
+                {"optimizer_trace_size": len(outcome.trace)},
+            )
 
     # Internal helpers -----------------------------------------------------
     def _run_loop(self) -> None:

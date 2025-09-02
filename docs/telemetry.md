@@ -27,7 +27,6 @@ Events are emitted inside spans to retain structured context without creating ad
 |------------|-------------|----------------|
 | `runner.answer` | Final answer delivered by the Runner. | `conversation_id`, `answer`, `answer.size` |
 | `runner.trace.message` | Every message produced or consumed while the Runner agent reasons. Includes the internal “thinking” steps from the LLM. | `conversation_id`, `sequence`, `role`, `content`, `content.size`, optional `tool_calls`, optional `name`, optional `llm.phase` |
-| `runner.store_memory` | Long term memory writes. | `timestamp`, `tags` |
 
 `llm.phase` communicates how a Runner assistant message should be interpreted:
 

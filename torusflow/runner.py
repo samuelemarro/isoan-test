@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+import json
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional
 
 from langchain.tools import BaseTool, StructuredTool
+from langgraph.errors import GraphRecursionError
 from langgraph.prebuilt import create_react_agent
 
 from torusflow.llm import get_runner_model
-from torusflow.memory import LongTermMemory
 from torusflow.models import ConversationRecord
 from torusflow.network import TorusNetworkClient
 from torusflow.state import SharedStateManager
 from torusflow.storage import ConversationRepository
+from torusflow.telemetry import configure_telemetry, get_tracer, record_event
 
 RUNNER_PROMPT = """You are the Runner mini-agent inside a TorusFlow ISOAN node.
 You must always pursue the user's goal while respecting optimizer guidance,
@@ -46,15 +49,14 @@ class RunnerAgent:
         state_manager: Optional[SharedStateManager] = None,
         conversation_repository: Optional[ConversationRepository] = None,
         network_client: Optional[TorusNetworkClient] = None,
-        memory_path: Optional[str] = None,
         extra_tools: Optional[Iterable[BaseTool]] = None,
         model_config: Optional[Dict[str, Any]] = None,
     ) -> None:
+        configure_telemetry()
         self._state_manager = state_manager or SharedStateManager()
         self._conversation_repo = conversation_repository or ConversationRepository()
         self._network = network_client or TorusNetworkClient()
-        memory_file = memory_path or "./.torusflow/runner_memory.json"
-        self._memory = LongTermMemory(memory_file)
+        self._tracer = get_tracer("torusflow.runner")
 
         self._latest_answer: Optional[str] = None
 
@@ -66,16 +68,6 @@ class RunnerAgent:
                     "Arguments: agent_name (str), message (str)."
                 ),
                 func=self._tool_query_agent,
-            ),
-            StructuredTool.from_function(
-                name="store_memory",
-                description="Persist information for future Runner invocations.",
-                func=self._tool_store_memory,
-            ),
-            StructuredTool.from_function(
-                name="retrieve_memory",
-                description="Retrieve the most recent long-term memory entries.",
-                func=self._tool_retrieve_memory,
             ),
             StructuredTool.from_function(
                 name="provide_answer",
@@ -117,37 +109,71 @@ class RunnerAgent:
 
         self._conversation_repo.upsert(conversation_id, _initialize)
 
-        messages = [{"role": "user", "content": prompt}]
-        response = self._agent.invoke({"messages": messages})
-
-        trace = self._format_trace(response)
-        answer = self._latest_answer
-        if not answer:
-            for item in reversed(trace):
-                if item.get("role") in {"assistant", "ai"} and item.get("content"):
-                    answer = str(item["content"])
-                    break
-        answer = answer or ""
-        self._conversation_repo.upsert(
-            conversation_id,
-            lambda record: record.append_runner_trace(trace),
+        span_cm = (
+            self._tracer.start_as_current_span("runner.query")
+            if self._tracer
+            else nullcontext(None)
         )
-        self._latest_answer = None
-        return RunnerResult(answer=answer, trace=trace, raw=response)
+        with span_cm as span:
+            if span is not None:
+                span.set_attribute("conversation_id", conversation_id)
+                span.set_attribute("runner.accessible_agents", ",".join(state.accessible_agents))
+                span.set_attribute("runner.guidance.size", len(state.guidance))
+            messages = [{"role": "user", "content": prompt}]
+            try:
+                response = self._agent.invoke({"messages": messages})
+            except GraphRecursionError as exc:
+                if span is not None:
+                    span.record_exception(exc)
+                record_event(
+                    "runner.recursion_limit",
+                    {
+                        "conversation_id": conversation_id,
+                        "message": str(exc),
+                        "guidance": state.guidance,
+                        "accessible_agents": ",".join(state.accessible_agents),
+                    },
+                )
+                raise
+
+            trace = self._format_trace(response)
+            answer = self._latest_answer
+            if not answer:
+                for item in reversed(trace):
+                    if item.get("role") in {"assistant", "ai"} and item.get("content"):
+                        answer = str(item["content"])
+                        break
+            answer = answer or ""
+            self._conversation_repo.upsert(
+                conversation_id,
+                lambda record: record.append_runner_trace(trace),
+            )
+            self._record_trace_events(conversation_id, trace)
+            record_event(
+                "runner.answer",
+                {
+                    "conversation_id": conversation_id,
+                    "answer.size": len(answer),
+                    "answer": answer,
+                },
+            )
+            self._latest_answer = None
+            return RunnerResult(answer=answer, trace=trace, raw=response)
 
     # Tool implementations -------------------------------------------------
     def _tool_query_agent(self, agent_name: str, message: str) -> str:
-        result = self._network.invoke_agent(agent_name, {"message": message})
+        span_cm = (
+            self._tracer.start_as_current_span("runner.tool.query_agent")
+            if self._tracer
+            else nullcontext(None)
+        )
+        with span_cm as span:
+            if span is not None:
+                span.set_attribute("agent", agent_name)
+            result = self._network.invoke_agent(agent_name, {"message": message})
+            if span is not None:
+                span.set_attribute("response.length", len(str(result.payload)))
         return str(result.payload)
-
-    def _tool_store_memory(self, content: str, *, tags: Optional[List[str]] = None) -> str:
-        self._memory.append(content, tags=tags)
-        return "Memory stored."
-
-    def _tool_retrieve_memory(self, limit: int = 5) -> str:
-        entries = self._memory.list_entries(limit=limit)
-        formatted = [f"[{entry.timestamp}] {entry.content}" for entry in entries]
-        return "\n".join(formatted) if formatted else "No memory entries."
 
     def _tool_provide_answer(self, answer: str) -> str:
         self._latest_answer = answer
@@ -197,3 +223,34 @@ class RunnerAgent:
                 entry["name"] = name
             formatted.append(entry)
         return formatted
+
+    def _record_trace_events(self, conversation_id: str, trace: List[Dict[str, Any]]) -> None:
+        for index, item in enumerate(trace):
+            content = str(item.get("content", ""))
+            payload = {
+                "conversation_id": conversation_id,
+                "sequence": index,
+                "role": item.get("role", "unknown"),
+                "content.size": len(content),
+                "content": content,
+            }
+            tool_calls = item.get("tool_calls")
+            if tool_calls:
+                payload["tool_call.count"] = len(tool_calls)
+                payload["tool_call.names"] = [
+                    str(call.get("name") or "") for call in tool_calls
+                ]
+                payload["tool_call.args_json"] = [
+                    json.dumps(call.get("args", {}), sort_keys=True)
+                    for call in tool_calls
+                ]
+            if payload["role"] == "assistant":
+                # Tag assistant turns to make reasoning vs. action vs. final answers visible in telemetry.
+                phase = "final" if any(
+                    call.get("name") == "provide_answer"
+                    for call in item.get("tool_calls", [])
+                ) else ("action" if tool_calls else "thought")
+                payload["llm.phase"] = phase
+            if "name" in item:
+                payload["name"] = str(item["name"])
+            record_event("runner.trace.message", payload)

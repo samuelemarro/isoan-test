@@ -53,7 +53,7 @@ See the [LangChain init_chat_model documentation](https://python.langchain.com/a
 
 State values are applied **only when no persisted state exists**. Once
 `shared_state.json` is created, the configuration file will no longer overwrite
-runtime adjustments, preserving live memory and weight tuning. Update state via
+runtime adjustments, preserving live weight tuning. Update state via
 `SharedStateManager` or the Optimizer tools instead. Whitelist/blacklist/static
 policy settings remain active regardless of persisted state to honour operator
 constraints.

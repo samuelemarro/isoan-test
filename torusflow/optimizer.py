@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional
 
 from langchain.tools import BaseTool, StructuredTool
+from langgraph.errors import GraphRecursionError
 from langgraph.prebuilt import create_react_agent
 
 from torusflow.llm import get_optimizer_model
@@ -14,6 +16,7 @@ from torusflow.models import FeedbackRecord, utcnow
 from torusflow.network import TorusNetworkClient
 from torusflow.state import SharedStateManager
 from torusflow.storage import ConversationRepository
+from torusflow.telemetry import configure_telemetry, get_tracer, record_event
 
 OPTIMIZER_PROMPT = """You are the Optimizer mini-agent for a TorusFlow ISOAN.
 You receive runner traces and external feedback. Use the available tools to adjust
@@ -62,10 +65,12 @@ class OptimizerAgent:
         extra_tools: Optional[Iterable[BaseTool]] = None,
         model_config: Optional[Dict[str, Any]] = None,
     ) -> None:
+        configure_telemetry()
         self._state_manager = state_manager or SharedStateManager()
         self._conversation_repo = conversation_repository or ConversationRepository()
         self._network = network_client or TorusNetworkClient()
         self._latest_feedback_response: Optional[str] = None
+        self._tracer = get_tracer("torusflow.optimizer")
 
         tools: List[BaseTool] = [
             StructuredTool.from_function(
@@ -178,18 +183,40 @@ class OptimizerAgent:
             runner_trace=runner_trace,
         )
 
-        response = self._agent.invoke({"messages": [{"role": "user", "content": prompt}]})
-        formatted = self._format_trace(response)
-        self._conversation_repo.upsert(
-            conversation_id,
-            lambda record: record.append_optimizer_action(
-                {
-                    "type": "runner_trace_review",
-                    "trace": formatted,
-                }
-            ),
+        span_cm = (
+            self._tracer.start_as_current_span("optimizer.observe_trace")
+            if self._tracer
+            else nullcontext(None)
         )
-        return OptimizerOutcome(trace=formatted, raw=response)
+        with span_cm as span:
+            if span is not None:
+                span.set_attribute("conversation_id", conversation_id)
+            try:
+                response = self._agent.invoke({"messages": [{"role": "user", "content": prompt}]})
+            except GraphRecursionError as exc:
+                if span is not None:
+                    span.record_exception(exc)
+                record_event(
+                    "optimizer.recursion_limit",
+                    {
+                        "conversation_id": conversation_id,
+                        "message": str(exc),
+                        "stage": "observe_trace",
+                    },
+                )
+                raise
+            formatted = self._format_trace(response)
+            self._conversation_repo.upsert(
+                conversation_id,
+                lambda record: record.append_optimizer_action(
+                    {
+                        "type": "runner_trace_review",
+                        "trace": formatted,
+                    }
+                ),
+            )
+            self._record_trace_events(conversation_id, formatted, stage="observe_trace")
+            return OptimizerOutcome(trace=formatted, raw=response)
 
     def periodic_check(self) -> OptimizerOutcome:
         state = self._state_manager.refresh_from_network()
@@ -197,22 +224,28 @@ class OptimizerAgent:
             "Perform a maintenance review. Consider whether agent accessibility and "
             "weights align with recent performance."
         )
-        response = self._agent.invoke(
-            {
-                "messages": [
-                    {
-                        "role": "user",
-                        "content": OPTIMIZER_PROMPT.format(
-                            user_guidance=state.user_guidance,
-                            configuration=json.dumps(self._state_payload(state), indent=2),
-                            runner_trace=prompt,
-                        ),
-                    }
-                ]
-            }
+        span_cm = (
+            self._tracer.start_as_current_span("optimizer.periodic_check")
+            if self._tracer
+            else nullcontext(None)
         )
-        formatted = self._format_trace(response)
-        return OptimizerOutcome(trace=formatted, raw=response)
+        with span_cm:
+            response = self._agent.invoke(
+                {
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": OPTIMIZER_PROMPT.format(
+                                user_guidance=state.user_guidance,
+                                configuration=json.dumps(self._state_payload(state), indent=2),
+                                runner_trace=prompt,
+                            ),
+                        }
+                    ]
+                }
+            )
+            formatted = self._format_trace(response)
+            return OptimizerOutcome(trace=formatted, raw=response)
 
     def handle_feedback(
         self,
@@ -230,24 +263,47 @@ class OptimizerAgent:
             configuration=json.dumps(self._state_payload(state), indent=2),
         )
         self._latest_feedback_response = None
-        response = self._agent.invoke({"messages": [{"role": "user", "content": prompt}]})
-        formatted = self._format_trace(response)
-        reply = self._latest_feedback_response or self._extract_last_assistant(formatted)
-        if reply:
-            def _mutate(record):
-                if record.feedback:
-                    record.feedback[-1].response = reply
-                    record.feedback[-1].resolved_at = utcnow()
-                    record.append_optimizer_action(
-                        {
-                            "type": "feedback_response",
-                            "trace": formatted,
-                            "response": reply,
-                        }
-                    )
+        span_cm = (
+            self._tracer.start_as_current_span("optimizer.handle_feedback")
+            if self._tracer
+            else nullcontext(None)
+        )
+        with span_cm as span:
+            if span is not None:
+                span.set_attribute("conversation_id", conversation_id)
+                span.set_attribute("sender", sender)
+            try:
+                response = self._agent.invoke({"messages": [{"role": "user", "content": prompt}]})
+            except GraphRecursionError as exc:
+                if span is not None:
+                    span.record_exception(exc)
+                record_event(
+                    "optimizer.recursion_limit",
+                    {
+                        "conversation_id": conversation_id,
+                        "message": str(exc),
+                        "stage": "feedback",
+                    },
+                )
+                raise
+            formatted = self._format_trace(response)
+            self._record_trace_events(conversation_id, formatted, stage="feedback")
+            reply = self._latest_feedback_response or self._extract_last_assistant(formatted)
+            if reply:
+                def _mutate(record):
+                    if record.feedback:
+                        record.feedback[-1].response = reply
+                        record.feedback[-1].resolved_at = utcnow()
+                        record.append_optimizer_action(
+                            {
+                                "type": "feedback_response",
+                                "trace": formatted,
+                                "response": reply,
+                            }
+                        )
 
-            self._conversation_repo.upsert(conversation_id, _mutate)
-        return reply or ""
+                self._conversation_repo.upsert(conversation_id, _mutate)
+            return reply or ""
 
     # Tool implementations -------------------------------------------------
     def _tool_update_guidance(self, guidance: str) -> str:
@@ -371,3 +427,42 @@ class OptimizerAgent:
             if item.get("role") == "assistant" and item.get("content"):
                 return str(item["content"])
         return ""
+
+    def _record_trace_events(
+        self,
+        conversation_id: str,
+        trace: List[Dict[str, Any]],
+        *,
+        stage: str,
+    ) -> None:
+        for index, item in enumerate(trace):
+            content = str(item.get("content", ""))
+            payload = {
+                "conversation_id": conversation_id,
+                "stage": stage,
+                "sequence": index,
+                "role": item.get("role", "unknown"),
+                "content.size": len(content),
+                "content": content,
+            }
+            tool_calls = item.get("tool_calls")
+            if tool_calls:
+                payload["tool_call.count"] = len(tool_calls)
+                payload["tool_call.names"] = [
+                    str(call.get("name") or "") for call in tool_calls
+                ]
+                payload["tool_call.args_json"] = [
+                    json.dumps(call.get("args", {}), sort_keys=True)
+                    for call in tool_calls
+                ]
+            if payload["role"] == "assistant":
+                # Heuristic to label assistant messages so downstream telemetry can distinguish
+                # between chain-of-thought, tool dispatch, and final responses.
+                phase = "final" if any(
+                    call.get("name") == "respond_to_feedback"
+                    for call in item.get("tool_calls", [])
+                ) else ("action" if tool_calls else "thought")
+                payload["llm.phase"] = phase
+            if "name" in item:
+                payload["name"] = str(item["name"])
+            record_event("optimizer.trace.message", payload)
