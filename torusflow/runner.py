@@ -12,6 +12,7 @@ from langgraph.errors import GraphRecursionError
 from langgraph.prebuilt import create_react_agent
 
 from torusflow.llm import get_runner_model
+from torusflow.memory import LongTermMemory
 from torusflow.models import ConversationRecord
 from torusflow.network import TorusNetworkClient
 from torusflow.state import SharedStateManager
@@ -49,6 +50,7 @@ class RunnerAgent:
         state_manager: Optional[SharedStateManager] = None,
         conversation_repository: Optional[ConversationRepository] = None,
         network_client: Optional[TorusNetworkClient] = None,
+        memory_path: Optional[str] = None,
         extra_tools: Optional[Iterable[BaseTool]] = None,
         model_config: Optional[Dict[str, Any]] = None,
     ) -> None:
@@ -56,6 +58,8 @@ class RunnerAgent:
         self._state_manager = state_manager or SharedStateManager()
         self._conversation_repo = conversation_repository or ConversationRepository()
         self._network = network_client or TorusNetworkClient()
+        memory_file = memory_path or "./.torusflow/runner_memory.json"
+        self._memory = LongTermMemory(memory_file)
         self._tracer = get_tracer("torusflow.runner")
 
         self._latest_answer: Optional[str] = None
@@ -68,6 +72,16 @@ class RunnerAgent:
                     "Arguments: agent_name (str), message (str)."
                 ),
                 func=self._tool_query_agent,
+            ),
+            StructuredTool.from_function(
+                name="store_memory",
+                description="Persist information for future Runner invocations.",
+                func=self._tool_store_memory,
+            ),
+            StructuredTool.from_function(
+                name="retrieve_memory",
+                description="Retrieve the most recent long-term memory entries.",
+                func=self._tool_retrieve_memory,
             ),
             StructuredTool.from_function(
                 name="provide_answer",
@@ -174,6 +188,22 @@ class RunnerAgent:
             if span is not None:
                 span.set_attribute("response.length", len(str(result.payload)))
         return str(result.payload)
+
+    def _tool_store_memory(self, content: str, *, tags: Optional[List[str]] = None) -> str:
+        entry = self._memory.append(content, tags=tags)
+        record_event(
+            "runner.store_memory",
+            {
+                "timestamp": entry.timestamp,
+                "tags": ",".join(entry.tags),
+            },
+        )
+        return "Memory stored."
+
+    def _tool_retrieve_memory(self, limit: int = 5) -> str:
+        entries = self._memory.list_entries(limit=limit)
+        formatted = [f"[{entry.timestamp}] {entry.content}" for entry in entries]
+        return "\n".join(formatted) if formatted else "No memory entries."
 
     def _tool_provide_answer(self, answer: str) -> str:
         self._latest_answer = answer

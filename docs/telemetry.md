@@ -27,6 +27,7 @@ Events are emitted inside spans to retain structured context without creating ad
 |------------|-------------|----------------|
 | `runner.answer` | Final answer delivered by the Runner. | `conversation_id`, `answer`, `answer.size` |
 | `runner.trace.message` | Every message produced or consumed while the Runner agent reasons. Includes the internal “thinking” steps from the LLM. | `conversation_id`, `sequence`, `role`, `content`, `content.size`, optional `tool_calls`, optional `name`, optional `llm.phase` |
+| `runner.store_memory` | Long term memory writes. | `timestamp`, `tags` |
 
 `llm.phase` communicates how a Runner assistant message should be interpreted:
 
@@ -50,7 +51,7 @@ Events are emitted inside spans to retain structured context without creating ad
 | `a2a.query.completed` | Query completion metadata propagated back to the caller. | `task_id`, `conversation_id`, `answer_size` |
 | `a2a.feedback.completed` | Feedback completion notification. | `task_id`, `conversation_id` |
 | `root.probe` | Result of a scheduled root probe query. | `probe_id`, `conversation_id`, `answer_size` |
-| `root.heartbeat` | Periodic heartbeat invoked by the root probe server. | `optimizer_trace_size` |
+| `root.heartbeat` | Periodic heartbeat invoked by the root probe server. | *None* |
 
 ### Trace propagation across A2A boundaries
 
