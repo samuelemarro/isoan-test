@@ -51,7 +51,7 @@ Events are emitted inside spans to retain structured context without creating ad
 | `a2a.query.completed` | Query completion metadata propagated back to the caller. | `task_id`, `conversation_id`, `answer_size` |
 | `a2a.feedback.completed` | Feedback completion notification. | `task_id`, `conversation_id` |
 | `root.probe` | Result of a scheduled root probe query. | `probe_id`, `conversation_id`, `answer_size` |
-| `root.heartbeat` | Periodic heartbeat invoked by the root probe server. | *None* |
+| `root.heartbeat` | Periodic heartbeat invoked by the root probe server. | `optimizer_trace_size` |
 
 ### Trace propagation across A2A boundaries
 
