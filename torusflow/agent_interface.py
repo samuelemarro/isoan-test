@@ -90,6 +90,8 @@ class TorusFlowA2AServer(A2AServer):
             response = self._isoan.query(user_query, conversation_id=metadata.get("conversation_id"))
             task.status = TaskStatus(state=TaskState.COMPLETED)
             task.metadata["conversation_id"] = response.conversation_id
+            task.metadata["runner_trace_size"] = len(response.runner_trace)
+            task.metadata["optimizer_trace_size"] = len(response.optimizer_trace)
             task.artifacts = [
                 {
                     "parts": [

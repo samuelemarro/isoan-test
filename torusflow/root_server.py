@@ -67,6 +67,8 @@ class RootProbeServer:
                     "prompt": prompt,
                     "conversation_id": response.conversation_id,
                     "answer": response.answer,
+                    "runner_trace_size": len(response.runner_trace),
+                    "optimizer_trace_size": len(response.optimizer_trace),
                     "timestamp": time.time(),
                 }
                 results.append(record)
@@ -82,7 +84,10 @@ class RootProbeServer:
                 self._persist(results)
             # Run optimizer maintenance after probes
             outcome = self._isoan.heartbeat()
-            record_event("root.heartbeat")
+            record_event(
+                "root.heartbeat",
+                {"optimizer_trace_size": len(outcome.trace)},
+            )
 
     # Internal helpers -----------------------------------------------------
     def _run_loop(self) -> None:
