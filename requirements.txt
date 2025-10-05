@@ -1,0 +1,7 @@
+python-a2a
+langchain
+langgraph
+opentelemetry-api
+opentelemetry-sdk
+opentelemetry-exporter-otlp
+opentelemetry-distro
