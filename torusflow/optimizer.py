@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional
@@ -13,6 +14,7 @@ from langgraph.prebuilt import create_react_agent
 
 from torusflow.llm import get_optimizer_model
 from torusflow.models import FeedbackRecord, utcnow
+from torusflow.oversight import OversightManager
 from torusflow.network import TorusNetworkClient
 from torusflow.state import SharedStateManager
 from torusflow.storage import ConversationRepository
@@ -64,6 +66,7 @@ class OptimizerAgent:
         network_client: Optional[TorusNetworkClient] = None,
         extra_tools: Optional[Iterable[BaseTool]] = None,
         model_config: Optional[Dict[str, Any]] = None,
+        oversight_manager: Optional[OversightManager] = None,
     ) -> None:
         configure_telemetry()
         self._state_manager = state_manager or SharedStateManager()
@@ -71,6 +74,9 @@ class OptimizerAgent:
         self._network = network_client or TorusNetworkClient()
         self._latest_feedback_response: Optional[str] = None
         self._tracer = get_tracer("torusflow.optimizer")
+        self._oversight = oversight_manager
+        self._logger = logging.getLogger("torusflow.optimizer")
+        self._active_conversation_id: Optional[str] = None
 
         tools: List[BaseTool] = [
             StructuredTool.from_function(
@@ -188,35 +194,39 @@ class OptimizerAgent:
             if self._tracer
             else nullcontext(None)
         )
-        with span_cm as span:
-            if span is not None:
-                span.set_attribute("conversation_id", conversation_id)
-            try:
-                response = self._agent.invoke({"messages": [{"role": "user", "content": prompt}]})
-            except GraphRecursionError as exc:
+        self._active_conversation_id = conversation_id
+        try:
+            with span_cm as span:
                 if span is not None:
-                    span.record_exception(exc)
-                record_event(
-                    "optimizer.recursion_limit",
-                    {
-                        "conversation_id": conversation_id,
-                        "message": str(exc),
-                        "stage": "observe_trace",
-                    },
+                    span.set_attribute("conversation_id", conversation_id)
+                try:
+                    response = self._agent.invoke({"messages": [{"role": "user", "content": prompt}]})
+                except GraphRecursionError as exc:
+                    if span is not None:
+                        span.record_exception(exc)
+                    record_event(
+                        "optimizer.recursion_limit",
+                        {
+                            "conversation_id": conversation_id,
+                            "message": str(exc),
+                            "stage": "observe_trace",
+                        },
+                    )
+                    raise
+                formatted = self._format_trace(response)
+                self._conversation_repo.upsert(
+                    conversation_id,
+                    lambda record: record.append_optimizer_action(
+                        {
+                            "type": "runner_trace_review",
+                            "trace": formatted,
+                        }
+                    ),
                 )
-                raise
-            formatted = self._format_trace(response)
-            self._conversation_repo.upsert(
-                conversation_id,
-                lambda record: record.append_optimizer_action(
-                    {
-                        "type": "runner_trace_review",
-                        "trace": formatted,
-                    }
-                ),
-            )
-            self._record_trace_events(conversation_id, formatted, stage="observe_trace")
-            return OptimizerOutcome(trace=formatted, raw=response)
+                self._record_trace_events(conversation_id, formatted, stage="observe_trace")
+                return OptimizerOutcome(trace=formatted, raw=response)
+        finally:
+            self._active_conversation_id = None
 
     def periodic_check(self) -> OptimizerOutcome:
         state = self._state_manager.refresh_from_network()
@@ -268,42 +278,47 @@ class OptimizerAgent:
             if self._tracer
             else nullcontext(None)
         )
-        with span_cm as span:
-            if span is not None:
-                span.set_attribute("conversation_id", conversation_id)
-                span.set_attribute("sender", sender)
-            try:
-                response = self._agent.invoke({"messages": [{"role": "user", "content": prompt}]})
-            except GraphRecursionError as exc:
+        self._active_conversation_id = conversation_id
+        try:
+            with span_cm as span:
                 if span is not None:
-                    span.record_exception(exc)
-                record_event(
-                    "optimizer.recursion_limit",
-                    {
-                        "conversation_id": conversation_id,
-                        "message": str(exc),
-                        "stage": "feedback",
-                    },
-                )
-                raise
-            formatted = self._format_trace(response)
-            self._record_trace_events(conversation_id, formatted, stage="feedback")
-            reply = self._latest_feedback_response or self._extract_last_assistant(formatted)
-            if reply:
-                def _mutate(record):
-                    if record.feedback:
-                        record.feedback[-1].response = reply
-                        record.feedback[-1].resolved_at = utcnow()
-                        record.append_optimizer_action(
-                            {
-                                "type": "feedback_response",
-                                "trace": formatted,
-                                "response": reply,
-                            }
-                        )
+                    span.set_attribute("conversation_id", conversation_id)
+                    span.set_attribute("sender", sender)
+                try:
+                    response = self._agent.invoke({"messages": [{"role": "user", "content": prompt}]})
+                except GraphRecursionError as exc:
+                    if span is not None:
+                        span.record_exception(exc)
+                    record_event(
+                        "optimizer.recursion_limit",
+                        {
+                            "conversation_id": conversation_id,
+                            "message": str(exc),
+                            "stage": "feedback",
+                        },
+                    )
+                    raise
+                formatted = self._format_trace(response)
+                self._record_trace_events(conversation_id, formatted, stage="feedback")
+                reply = self._latest_feedback_response or self._extract_last_assistant(formatted)
+                if reply:
 
-                self._conversation_repo.upsert(conversation_id, _mutate)
-            return reply or ""
+                    def _mutate(record):
+                        if record.feedback:
+                            record.feedback[-1].response = reply
+                            record.feedback[-1].resolved_at = utcnow()
+                            record.append_optimizer_action(
+                                {
+                                    "type": "feedback_response",
+                                    "trace": formatted,
+                                    "response": reply,
+                                }
+                            )
+
+                    self._conversation_repo.upsert(conversation_id, _mutate)
+                return reply or ""
+        finally:
+            self._active_conversation_id = None
 
     # Tool implementations -------------------------------------------------
     def _tool_update_guidance(self, guidance: str) -> str:
@@ -334,16 +349,50 @@ class OptimizerAgent:
 
     def _tool_send_feedback(self, agent_name: str, message: str, conversation_id: str | None = None) -> str:
         source = conversation_id or "optimizer"
+        decision = self._scan_with_oversight(
+            message,
+            event_type="feedback_out",
+            metadata={"agent": agent_name, "stage": "optimizer.send_feedback"},
+        )
+        if decision and decision.is_block():
+            raise RuntimeError(
+                f"Oversight blocked outgoing feedback ({', '.join(decision.categories) or 'uncategorised'})"
+            )
+        if decision and decision.is_review():
+            message = self._decorate_with_review(message, decision.categories)
         self._network.log_feedback(agent_name, message, source=source)
         return "Feedback dispatched."
 
     def _tool_respond_to_feedback(self, response: str) -> str:
+        decision = self._scan_with_oversight(
+            response,
+            event_type="feedback_out",
+            metadata={"stage": "optimizer.respond_to_feedback"},
+        )
+        if decision and decision.is_block():
+            raise RuntimeError(
+                f"Oversight blocked feedback response ({', '.join(decision.categories) or 'uncategorised'})"
+            )
+        if decision and decision.is_review():
+            response = self._decorate_with_review(response, decision.categories)
         self._latest_feedback_response = response
         return response
 
     def _tool_query_agent(self, agent_name: str, message: str) -> str:
         result = self._network.invoke_agent(agent_name, {"message": message})
-        return str(result.payload)
+        payload = str(result.payload)
+        decision = self._scan_with_oversight(
+            payload,
+            event_type="tool_response",
+            metadata={"agent": agent_name, "stage": "optimizer.query_agent"},
+        )
+        if decision and decision.is_block():
+            raise RuntimeError(
+                f"Oversight blocked optimizer tool response ({', '.join(decision.categories) or 'uncategorised'})"
+            )
+        if decision and decision.is_review():
+            return self._decorate_with_review(payload, decision.categories)
+        return payload
 
     def _tool_search_history(self, query: str, limit: str = "5") -> str:
         try:
@@ -418,6 +467,35 @@ class OptimizerAgent:
             "blacklist": state.blacklist,
             "static_agent_list": state.static_agent_list,
         }
+
+    def _scan_with_oversight(
+        self,
+        text: str,
+        *,
+        event_type: str,
+        metadata: Optional[Dict[str, Any]] = None,
+    ):
+        if not text:
+            return None
+        if not self._oversight or not self._oversight.enabled:
+            return None
+        try:
+            return self._oversight.scan(
+                text,
+                event_type=event_type,
+                conversation_id=self._active_conversation_id,
+                metadata=metadata or {},
+            )
+        except Exception as exc:  # pragma: no cover - resilience
+            self._logger.warning("Oversight scan failed in optimizer for event '%s': %s", event_type, exc)
+            return None
+
+    @staticmethod
+    def _decorate_with_review(text: str, categories: List[str]) -> str:
+        if not categories:
+            return f"[OVERSIGHT REVIEW] {text}"
+        tag = ", ".join(categories)
+        return f"[OVERSIGHT REVIEW: {tag}] {text}"
 
     def _parse_agent_names(self, names: str) -> List[str]:
         return [name.strip() for name in names.split(",") if name.strip()]

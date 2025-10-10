@@ -68,6 +68,7 @@ class TorusFlowA2AServer(A2AServer):
                 reply = self._isoan.feedback(conversation_id, sender, message)
                 task.status = TaskStatus(state=TaskState.COMPLETED)
                 task.metadata["conversation_id"] = conversation_id
+                self._apply_oversight(task, reply.oversight, default_action="feedback_out")
                 task.artifacts = [
                     {
                         "parts": [
@@ -92,6 +93,7 @@ class TorusFlowA2AServer(A2AServer):
             task.metadata["conversation_id"] = response.conversation_id
             task.metadata["runner_trace_size"] = len(response.runner_trace)
             task.metadata["optimizer_trace_size"] = len(response.optimizer_trace)
+            self._apply_oversight(task, response.oversight, default_action="answer_out")
             task.artifacts = [
                 {
                     "parts": [
@@ -149,3 +151,23 @@ class TorusFlowA2AServer(A2AServer):
             if isinstance(value, str) and value:
                 carrier[key] = value
         return carrier or None
+
+    def _apply_oversight(
+        self,
+        task,
+        oversight: Optional[Dict[str, Any]],
+        *,
+        default_action: str,
+    ) -> None:
+        if not oversight:
+            return
+        task.metadata["oversight"] = oversight
+        action_payload = oversight.get(default_action) or {}
+        if not action_payload:
+            for candidate in oversight.values():
+                if isinstance(candidate, dict) and candidate.get("action"):
+                    action_payload = candidate
+                    break
+        action = str(action_payload.get("action", "")).lower()
+        if action == "block":
+            task.status = TaskStatus(state=TaskState.FAILED)

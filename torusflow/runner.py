@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional
@@ -14,6 +15,7 @@ from langgraph.prebuilt import create_react_agent
 from torusflow.llm import get_runner_model
 from torusflow.memory import LongTermMemory
 from torusflow.models import ConversationRecord
+from torusflow.oversight import OversightManager
 from torusflow.network import TorusNetworkClient
 from torusflow.state import SharedStateManager
 from torusflow.storage import ConversationRepository
@@ -53,6 +55,7 @@ class RunnerAgent:
         memory_path: Optional[str] = None,
         extra_tools: Optional[Iterable[BaseTool]] = None,
         model_config: Optional[Dict[str, Any]] = None,
+        oversight_manager: Optional[OversightManager] = None,
     ) -> None:
         configure_telemetry()
         self._state_manager = state_manager or SharedStateManager()
@@ -63,6 +66,9 @@ class RunnerAgent:
         self._tracer = get_tracer("torusflow.runner")
 
         self._latest_answer: Optional[str] = None
+        self._active_conversation_id: Optional[str] = None
+        self._oversight = oversight_manager
+        self._logger = logging.getLogger("torusflow.runner")
 
         tools: List[BaseTool] = [
             StructuredTool.from_function(
@@ -128,51 +134,55 @@ class RunnerAgent:
             if self._tracer
             else nullcontext(None)
         )
-        with span_cm as span:
-            if span is not None:
-                span.set_attribute("conversation_id", conversation_id)
-                span.set_attribute("runner.accessible_agents", ",".join(state.accessible_agents))
-                span.set_attribute("runner.guidance.size", len(state.guidance))
-            messages = [{"role": "user", "content": prompt}]
-            try:
-                response = self._agent.invoke({"messages": messages})
-            except GraphRecursionError as exc:
+        self._active_conversation_id = conversation_id
+        try:
+            with span_cm as span:
                 if span is not None:
-                    span.record_exception(exc)
+                    span.set_attribute("conversation_id", conversation_id)
+                    span.set_attribute("runner.accessible_agents", ",".join(state.accessible_agents))
+                    span.set_attribute("runner.guidance.size", len(state.guidance))
+                messages = [{"role": "user", "content": prompt}]
+                try:
+                    response = self._agent.invoke({"messages": messages})
+                except GraphRecursionError as exc:
+                    if span is not None:
+                        span.record_exception(exc)
+                    record_event(
+                        "runner.recursion_limit",
+                        {
+                            "conversation_id": conversation_id,
+                            "message": str(exc),
+                            "guidance": state.guidance,
+                            "accessible_agents": ",".join(state.accessible_agents),
+                        },
+                    )
+                    raise
+
+                trace = self._format_trace(response)
+                answer = self._latest_answer
+                if not answer:
+                    for item in reversed(trace):
+                        if item.get("role") in {"assistant", "ai"} and item.get("content"):
+                            answer = str(item["content"])
+                            break
+                answer = answer or ""
+                self._conversation_repo.upsert(
+                    conversation_id,
+                    lambda record: record.append_runner_trace(trace),
+                )
+                self._record_trace_events(conversation_id, trace)
                 record_event(
-                    "runner.recursion_limit",
+                    "runner.answer",
                     {
                         "conversation_id": conversation_id,
-                        "message": str(exc),
-                        "guidance": state.guidance,
-                        "accessible_agents": ",".join(state.accessible_agents),
+                        "answer.size": len(answer),
+                        "answer": answer,
                     },
                 )
-                raise
-
-            trace = self._format_trace(response)
-            answer = self._latest_answer
-            if not answer:
-                for item in reversed(trace):
-                    if item.get("role") in {"assistant", "ai"} and item.get("content"):
-                        answer = str(item["content"])
-                        break
-            answer = answer or ""
-            self._conversation_repo.upsert(
-                conversation_id,
-                lambda record: record.append_runner_trace(trace),
-            )
-            self._record_trace_events(conversation_id, trace)
-            record_event(
-                "runner.answer",
-                {
-                    "conversation_id": conversation_id,
-                    "answer.size": len(answer),
-                    "answer": answer,
-                },
-            )
-            self._latest_answer = None
-            return RunnerResult(answer=answer, trace=trace, raw=response)
+                self._latest_answer = None
+                return RunnerResult(answer=answer, trace=trace, raw=response)
+        finally:
+            self._active_conversation_id = None
 
     # Tool implementations -------------------------------------------------
     def _tool_query_agent(self, agent_name: str, message: str) -> str:
@@ -187,7 +197,19 @@ class RunnerAgent:
             result = self._network.invoke_agent(agent_name, {"message": message})
             if span is not None:
                 span.set_attribute("response.length", len(str(result.payload)))
-        return str(result.payload)
+        payload = str(result.payload)
+        decision = self._scan_with_oversight(
+            payload,
+            event_type="tool_response",
+            metadata={"agent": agent_name, "stage": "runner.tool.query_agent"},
+        )
+        if decision and decision.is_block():
+            raise RuntimeError(
+                f"External agent response blocked by oversight ({', '.join(decision.categories) or 'unknown reason'})"
+            )
+        if decision and decision.is_review():
+            return self._decorate_with_review(payload, decision.categories)
+        return payload
 
     def _tool_store_memory(self, content: str, *, tags: Optional[List[str]] = None) -> str:
         entry = self._memory.append(content, tags=tags)
@@ -284,3 +306,32 @@ class RunnerAgent:
             if "name" in item:
                 payload["name"] = str(item["name"])
             record_event("runner.trace.message", payload)
+
+    def _scan_with_oversight(
+        self,
+        text: str,
+        *,
+        event_type: str,
+        metadata: Optional[Dict[str, Any]] = None,
+    ):
+        if not text:
+            return None
+        if not self._oversight or not self._oversight.enabled:
+            return None
+        try:
+            return self._oversight.scan(
+                text,
+                event_type=event_type,
+                conversation_id=self._active_conversation_id,
+                metadata=metadata or {},
+            )
+        except Exception as exc:  # pragma: no cover - resilience
+            self._logger.warning("Oversight scan failed in runner for event '%s': %s", event_type, exc)
+            return None
+
+    @staticmethod
+    def _decorate_with_review(text: str, categories: List[str]) -> str:
+        if not categories:
+            return f"[OVERSIGHT REVIEW] {text}"
+        tag = ", ".join(categories)
+        return f"[OVERSIGHT REVIEW: {tag}] {text}"
