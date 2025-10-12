@@ -64,6 +64,19 @@ constraints.
 |-----|-------------|
 | `heartbeat_interval` | Interval in seconds used for periodic optimizer maintenance. |
 
+### `[oversight]`
+
+| Key | Description |
+|-----|-------------|
+| `enabled` | Toggle for the oversight LLM (defaults to `false`). |
+| `model` | Model identifier using the `provider:model` format accepted by LangChain (e.g. `anthropic:claude-3-sonnet-20240229`). |
+| `temperature` | Optional sampling temperature passed to the oversight model. |
+| `timeout_ms` | Per-request timeout in milliseconds before falling back to review mode (defaults to 500; increase for production). |
+| `enabled_events` | Comma separated list of events to scan (defaults to inbound queries, tool responses, feedback in/out, and final answers). |
+| `policy_path` | Optional YAML/JSON file containing allow patterns, auto-block categories, and thresholds. |
+
+Additional keys in `[oversight]` are forwarded directly to `init_chat_model` as keyword arguments, so you can supply provider-specific options (e.g. `max_output_tokens`). When `enabled` is missing, the system starts in log-only mode; set `enabled = true` to begin shadow evaluation, then tighten enforcement via the policy file.
+
 ## Example
 
 ```

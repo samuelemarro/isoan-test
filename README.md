@@ -16,6 +16,7 @@ instrumentation, and a root probe scheduler for continuous verification.
   feedback history, and agent state.
 - First-class OpenTelemetry integration covering queries, feedback, Torus
   network calls, and scheduled root probes.
+- Optional oversight LLM pipeline that inspects inbound/outbound text, integrates with configurable policies, and records audit trails (see `docs/oversight.md`).
 - Companion scripts under `scripts/` to simulate exchanges, explore state
   management, or run the telemetry-aware root probe loop.
 
