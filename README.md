@@ -85,5 +85,5 @@ Invoke the scripts with `python scripts/<name>.py` from the repository root.
 - `torusflow/` – ISOAN agent implementation, telemetry utilities, persistence,
   and Torus network facades.
 - `docs/` – supplementary guides covering configuration, environment variables,
-  telemetry, and testing.
+  telemetry, testing, and architecture (see `docs/design/` for maintainer notes).
 - `scripts/` – helper programs for local experimentation.
