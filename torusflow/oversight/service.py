@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import time
+from contextlib import nullcontext
 from typing import Any, Dict, Optional
 
 from langchain.chat_models import init_chat_model
@@ -58,7 +59,7 @@ class OversightService:
         span_cm = (
             self._tracer.start_as_current_span("oversight.scan")
             if self._tracer
-            else None
+            else nullcontext(None)
         )
         with span_cm as span:
             if span is not None:
