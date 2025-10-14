@@ -6,3 +6,4 @@ opentelemetry-sdk
 opentelemetry-exporter-otlp
 opentelemetry-distro
 pyyaml
+pytest
