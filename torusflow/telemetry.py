@@ -24,7 +24,60 @@ _LOGGER = logging.getLogger("torusflow.telemetry")
 _CONFIGURED: bool = False
 _SERVICE_NAME: str = "torusflow"
 _CONSOLE_EXPORT: bool = True
+_DISABLED: bool = False
 _PROPAGATOR = TraceContextTextMapPropagator()
+
+
+class _NoopSpan:
+    def __enter__(self):
+        return self
+    def __exit__(self, exc_type, exc, tb):
+        return False
+    def set_attribute(self, *_args, **_kwargs):
+        return None
+    def record_exception(self, *_args, **_kwargs):
+        return None
+
+
+class _NoopTracer:
+    def start_as_current_span(self, *_args, **_kwargs):
+        return _NoopSpan()
+
+
+class _NoopInstrument:
+    def add(self, *_args, **_kwargs) -> None:
+        return None
+
+    def record(self, *_args, **_kwargs) -> None:
+        return None
+
+
+class _NoopMeter:
+    def create_counter(self, *_args, **_kwargs):
+        return _NoopInstrument()
+
+    def create_histogram(self, *_args, **_kwargs):
+        return _NoopInstrument()
+
+    def create_up_down_counter(self, *_args, **_kwargs):
+        return _NoopInstrument()
+
+
+_NOOP_TRACER = _NoopTracer()
+_NOOP_METER = _NoopMeter()
+
+
+def disable_telemetry(*, reason: Optional[str] = None) -> None:
+    """Disable telemetry globally and return no-op tracers/meters."""
+
+    global _DISABLED
+    if _DISABLED:
+        return
+    message = "Telemetry disabled; returning no-op tracer/meter."
+    if reason:
+        message = f"{message} Reason: {reason}"
+    _LOGGER.warning(message)
+    _DISABLED = True
 
 
 def configure_telemetry(
@@ -35,6 +88,9 @@ def configure_telemetry(
     """Configure OpenTelemetry providers using opentelemetry-distro."""
 
     global _CONFIGURED, _SERVICE_NAME, _CONSOLE_EXPORT
+
+    if _DISABLED:
+        return False
 
     if _CONFIGURED:
         if service_name != _SERVICE_NAME:
@@ -48,7 +104,6 @@ def configure_telemetry(
     resource = Resource.create({SERVICE_NAME: service_name})
     tracer_provider = TracerProvider(resource=resource)
     if enable_console_exporter:
-        #tracer_provider.add_span_processor(BatchSpanProcessor(ConsoleSpanExporter()))
         tracer_provider.add_span_processor(SimpleSpanProcessor(ConsoleSpanExporter()))
 
     try:
@@ -75,8 +130,8 @@ def configure_telemetry(
 def get_tracer(name: Optional[str] = None):
     """Return an OpenTelemetry tracer, configuring providers on first use."""
 
-    if trace is None:
-        return None
+    if _DISABLED or trace is None:
+        return _NOOP_TRACER
     configure_telemetry(service_name=_SERVICE_NAME, enable_console_exporter=_CONSOLE_EXPORT)
     return trace.get_tracer(name or _SERVICE_NAME)
 
@@ -84,8 +139,8 @@ def get_tracer(name: Optional[str] = None):
 def get_meter(name: Optional[str] = None):
     """Return an OpenTelemetry meter, configuring providers on first use."""
 
-    if metrics is None:
-        return None
+    if _DISABLED or metrics is None:
+        return _NOOP_METER
     configure_telemetry(service_name=_SERVICE_NAME, enable_console_exporter=_CONSOLE_EXPORT)
     return metrics.get_meter(name or _SERVICE_NAME)
 
@@ -93,6 +148,8 @@ def get_meter(name: Optional[str] = None):
 def record_event(name: str, attributes: Optional[Dict[str, Any]] = None) -> None:
     """Record a telemetry event on the active span."""
 
+    if _DISABLED:
+        return
     span = get_current_span()
     if span is None or not span.get_span_context().is_valid:
         _LOGGER.debug("Dropping event '%s' because there is no active span", name)
@@ -103,6 +160,8 @@ def record_event(name: str, attributes: Optional[Dict[str, Any]] = None) -> None
 def inject_trace_headers() -> Dict[str, str]:
     """Return a carrier containing the current trace context."""
 
+    if _DISABLED:
+        return {}
     carrier: Dict[str, str] = {}
     _PROPAGATOR.inject(carrier)
     return carrier
@@ -111,7 +170,7 @@ def inject_trace_headers() -> Dict[str, str]:
 def extract_trace_context(carrier: Optional[Mapping[str, Any]]) -> otel_context.Context:
     """Extract a trace context from the provided carrier mapping."""
 
-    if not carrier:
+    if _DISABLED or not carrier:
         return otel_context.get_current()
     sanitized = {
         str(key): str(value)
@@ -123,6 +182,7 @@ def extract_trace_context(carrier: Optional[Mapping[str, Any]]) -> otel_context.
 
 __all__ = [
     "configure_telemetry",
+    "disable_telemetry",
     "get_meter",
     "get_tracer",
     "record_event",

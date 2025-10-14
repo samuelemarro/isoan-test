@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import threading
-from contextlib import nullcontext
 from copy import deepcopy
 from typing import Callable, Iterable, List, Optional
 
@@ -47,12 +46,7 @@ class SharedStateManager:
         return self._repo.has_state()
 
     def _bootstrap(self, state: SharedAgentState) -> None:
-        span_cm = (
-            self._tracer.start_as_current_span("state.bootstrap")
-            if self._tracer
-            else nullcontext(None)
-        )
-        with span_cm:
+        with self._tracer.start_as_current_span("state.bootstrap"):
             catalog = self._network.list_agents()
             for metadata in catalog.values():
                 state.ensure_agent(metadata)
@@ -70,12 +64,7 @@ class SharedStateManager:
             self._repo.save(state)
 
     def mutate_state(self, mutator: Callable[[SharedAgentState], None]) -> SharedAgentState:
-        span_cm = (
-            self._tracer.start_as_current_span("state.mutate")
-            if self._tracer
-            else nullcontext(None)
-        )
-        with self._lock, span_cm:
+        with self._lock, self._tracer.start_as_current_span("state.mutate"):
             state = self._repo.load()
             if not state.agents:
                 self._bootstrap(state)

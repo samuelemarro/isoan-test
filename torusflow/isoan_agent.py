@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import uuid
-from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 
@@ -75,7 +74,6 @@ class ISOANAgent:
 
         resolved_config = config_path or os.getenv("TORUSFLOW_CONFIG")
 
-        # Start from an empty config so we can merge file-based, default, and runtime overrides.
         merged = AgentConfig()
 
         if resolved_config:
@@ -145,11 +143,6 @@ class ISOANAgent:
         metadata: Optional[Dict[str, Any]] = None,
     ) -> QueryResponse:
         conversation_id = conversation_id or str(uuid.uuid4())
-        span_cm = (
-            self._tracer.start_as_current_span("isoan.query")
-            if self._tracer
-            else nullcontext(None)
-        )
         oversight_payload: Dict[str, Any] = {}
         oversight_manager = self._oversight if self._oversight and self._oversight.enabled else None
         if oversight_manager:
@@ -172,9 +165,8 @@ class ISOANAgent:
                     oversight=oversight_payload or None,
                 )
 
-        with span_cm as span:
-            if span is not None:
-                span.set_attribute("conversation_id", conversation_id)
+        with self._tracer.start_as_current_span("isoan.query") as span:
+            span.set_attribute("conversation_id", conversation_id)
             runner_result: RunnerResult = self._runner.query(
                 conversation_id,
                 user_query,
@@ -215,11 +207,6 @@ class ISOANAgent:
         sender: str,
         message: str,
     ) -> FeedbackResponse:
-        span_cm = (
-            self._tracer.start_as_current_span("isoan.feedback")
-            if self._tracer
-            else nullcontext(None)
-        )
         oversight_payload: Dict[str, Any] = {}
         oversight_manager = self._oversight if self._oversight and self._oversight.enabled else None
         if oversight_manager:
@@ -234,10 +221,9 @@ class ISOANAgent:
                 blocked = self._blocked_message(inbound_decision)
                 return FeedbackResponse(conversation_id=conversation_id, reply=blocked, oversight=oversight_payload or None)
 
-        with span_cm as span:
-            if span is not None:
-                span.set_attribute("conversation_id", conversation_id)
-                span.set_attribute("sender", sender)
+        with self._tracer.start_as_current_span("isoan.feedback") as span:
+            span.set_attribute("conversation_id", conversation_id)
+            span.set_attribute("sender", sender)
             reply = self._optimizer.handle_feedback(conversation_id, sender, message)
         if oversight_manager:
             outbound_decision = oversight_manager.scan(
@@ -254,12 +240,7 @@ class ISOANAgent:
         return FeedbackResponse(conversation_id=conversation_id, reply=reply, oversight=oversight_payload or None)
 
     def heartbeat(self) -> OptimizerOutcome:
-        span_cm = (
-            self._tracer.start_as_current_span("isoan.heartbeat")
-            if self._tracer
-            else nullcontext(None)
-        )
-        with span_cm:
+        with self._tracer.start_as_current_span("isoan.heartbeat"):
             return self._optimizer.periodic_check()
 
     def conversation_record(self, conversation_id: str) -> Optional[Dict[str, Any]]:

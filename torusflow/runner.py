@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -129,24 +128,17 @@ class RunnerAgent:
 
         self._conversation_repo.upsert(conversation_id, _initialize)
 
-        span_cm = (
-            self._tracer.start_as_current_span("runner.query")
-            if self._tracer
-            else nullcontext(None)
-        )
         self._active_conversation_id = conversation_id
         try:
-            with span_cm as span:
-                if span is not None:
-                    span.set_attribute("conversation_id", conversation_id)
-                    span.set_attribute("runner.accessible_agents", ",".join(state.accessible_agents))
-                    span.set_attribute("runner.guidance.size", len(state.guidance))
+            with self._tracer.start_as_current_span("runner.query") as span:
+                span.set_attribute("conversation_id", conversation_id)
+                span.set_attribute("runner.accessible_agents", ",".join(state.accessible_agents))
+                span.set_attribute("runner.guidance.size", len(state.guidance))
                 messages = [{"role": "user", "content": prompt}]
                 try:
                     response = self._agent.invoke({"messages": messages})
                 except GraphRecursionError as exc:
-                    if span is not None:
-                        span.record_exception(exc)
+                    span.record_exception(exc)
                     record_event(
                         "runner.recursion_limit",
                         {
@@ -171,6 +163,7 @@ class RunnerAgent:
                     lambda record: record.append_runner_trace(trace),
                 )
                 self._record_trace_events(conversation_id, trace)
+                span.set_attribute("runner.answer.size", len(answer))
                 record_event(
                     "runner.answer",
                     {
@@ -186,17 +179,10 @@ class RunnerAgent:
 
     # Tool implementations -------------------------------------------------
     def _tool_query_agent(self, agent_name: str, message: str) -> str:
-        span_cm = (
-            self._tracer.start_as_current_span("runner.tool.query_agent")
-            if self._tracer
-            else nullcontext(None)
-        )
-        with span_cm as span:
-            if span is not None:
-                span.set_attribute("agent", agent_name)
+        with self._tracer.start_as_current_span("runner.tool.query_agent") as span:
+            span.set_attribute("agent", agent_name)
             result = self._network.invoke_agent(agent_name, {"message": message})
-            if span is not None:
-                span.set_attribute("response.length", len(str(result.payload)))
+            span.set_attribute("response.length", len(str(result.payload)))
         payload = str(result.payload)
         decision = self._scan_with_oversight(
             payload,

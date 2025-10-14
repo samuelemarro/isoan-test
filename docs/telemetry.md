@@ -64,3 +64,7 @@ Message bodies (`content`) are captured as plain strings. Ensure your telemetry 
 ## Configuration
 
 To direct TorusFlow to a specific telemetry backend, configure OpenTelemetry via environment variables before launching the server. TorusFlow programs the global tracer and meter providers on startup, so any exporters referenced by the standard `OTEL_` environment variables will be picked up automatically.
+
+### Disabling telemetry for tests
+
+In unit/integration tests you can disable instrumentation by calling `torusflow.telemetry.disable_telemetry(reason="pytest")`. The helper flips a global flag so `get_tracer` and `get_meter` return lightweight no-ops that satisfy the Span API (they support `set_attribute`, `record_exception`, etc.) without emitting data. The function also logs a warning noting telemetry is disabled; avoid using it in production paths.

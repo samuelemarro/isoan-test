@@ -169,6 +169,12 @@ def pytest_sessionstart(session):  # pragma: no cover - setup hook
     _ensure_langchain()
     _ensure_langgraph()
     _ensure_opentelemetry()
+    try:
+        from torusflow.telemetry import disable_telemetry
+
+        disable_telemetry(reason="pytest session")
+    except Exception:  # pragma: no cover - defensive
+        pass
 
 
 @pytest.fixture(autouse=True)

@@ -8,7 +8,6 @@ import time
 from pathlib import Path
 from typing import Iterable, Mapping, Optional, Sequence
 
-from contextlib import nullcontext
 
 from torusflow.isoan_agent import ISOANAgent
 from torusflow.telemetry import configure_telemetry, get_tracer, record_event
@@ -49,12 +48,7 @@ class RootProbeServer:
 
     def run_once(self) -> None:
         """Execute a single probe cycle."""
-        span_cm = (
-            self._tracer.start_as_current_span("root.probe_cycle")
-            if self._tracer
-            else nullcontext(None)
-        )
-        with span_cm:
+        with self._tracer.start_as_current_span("root.probe_cycle"):
             results = []
             for probe in self._queries:
                 prompt = probe.get("prompt")

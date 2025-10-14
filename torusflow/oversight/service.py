@@ -6,7 +6,6 @@ import json
 import logging
 import re
 import time
-from contextlib import nullcontext
 from typing import Any, Dict, Optional
 
 from langchain.chat_models import init_chat_model
@@ -56,17 +55,11 @@ class OversightService:
 
     def scan(self, text: str, context: OversightContext) -> OversightDecision:
         start = time.perf_counter()
-        span_cm = (
-            self._tracer.start_as_current_span("oversight.scan")
-            if self._tracer
-            else nullcontext(None)
-        )
-        with span_cm as span:
-            if span is not None:
-                span.set_attribute("oversight.event_type", context.event_type)
-                if context.conversation_id:
-                    span.set_attribute("conversation_id", context.conversation_id)
-                span.set_attribute("model", self._model_identifier)
+        with self._tracer.start_as_current_span("oversight.scan") as span:
+            span.set_attribute("oversight.event_type", context.event_type)
+            if context.conversation_id:
+                span.set_attribute("conversation_id", context.conversation_id)
+            span.set_attribute("model", self._model_identifier)
             messages = self._build_messages(text, context)
             raw_response = self._invoke_model(messages)
             decision = self._parse_response(raw_response)
@@ -81,9 +74,8 @@ class OversightService:
                     "latency_ms": elapsed_ms,
                 },
             )
-            if span is not None:
-                span.set_attribute("oversight.action", decision.normalized_action())
-                span.set_attribute("oversight.latency_ms", elapsed_ms)
+            span.set_attribute("oversight.action", decision.normalized_action())
+            span.set_attribute("oversight.latency_ms", elapsed_ms)
             return decision
 
     def _build_messages(self, text: str, context: OversightContext):

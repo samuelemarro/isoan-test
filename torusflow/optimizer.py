@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -189,21 +188,14 @@ class OptimizerAgent:
             runner_trace=runner_trace,
         )
 
-        span_cm = (
-            self._tracer.start_as_current_span("optimizer.observe_trace")
-            if self._tracer
-            else nullcontext(None)
-        )
         self._active_conversation_id = conversation_id
         try:
-            with span_cm as span:
-                if span is not None:
-                    span.set_attribute("conversation_id", conversation_id)
+            with self._tracer.start_as_current_span("optimizer.observe_trace") as span:
+                span.set_attribute("conversation_id", conversation_id)
                 try:
                     response = self._agent.invoke({"messages": [{"role": "user", "content": prompt}]})
                 except GraphRecursionError as exc:
-                    if span is not None:
-                        span.record_exception(exc)
+                    span.record_exception(exc)
                     record_event(
                         "optimizer.recursion_limit",
                         {
@@ -234,12 +226,7 @@ class OptimizerAgent:
             "Perform a maintenance review. Consider whether agent accessibility and "
             "weights align with recent performance."
         )
-        span_cm = (
-            self._tracer.start_as_current_span("optimizer.periodic_check")
-            if self._tracer
-            else nullcontext(None)
-        )
-        with span_cm:
+        with self._tracer.start_as_current_span("optimizer.periodic_check"):
             response = self._agent.invoke(
                 {
                     "messages": [
@@ -273,22 +260,15 @@ class OptimizerAgent:
             configuration=json.dumps(self._state_payload(state), indent=2),
         )
         self._latest_feedback_response = None
-        span_cm = (
-            self._tracer.start_as_current_span("optimizer.handle_feedback")
-            if self._tracer
-            else nullcontext(None)
-        )
         self._active_conversation_id = conversation_id
         try:
-            with span_cm as span:
-                if span is not None:
-                    span.set_attribute("conversation_id", conversation_id)
-                    span.set_attribute("sender", sender)
+            with self._tracer.start_as_current_span("optimizer.handle_feedback") as span:
+                span.set_attribute("conversation_id", conversation_id)
+                span.set_attribute("sender", sender)
                 try:
                     response = self._agent.invoke({"messages": [{"role": "user", "content": prompt}]})
                 except GraphRecursionError as exc:
-                    if span is not None:
-                        span.record_exception(exc)
+                    span.record_exception(exc)
                     record_event(
                         "optimizer.recursion_limit",
                         {

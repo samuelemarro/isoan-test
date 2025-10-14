@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from contextlib import nullcontext
 from typing import Any, Dict, Optional
 
 from python_a2a import A2AServer, TaskState, TaskStatus
@@ -40,16 +39,10 @@ class TorusFlowA2AServer(A2AServer):
         context = extract_trace_context(carrier)
         print('Extracted trace carrier:', carrier)
         print('Extracted trace context:', context)
-        span_cm = (
-            self._tracer.start_as_current_span("a2a.task", context=context)
-            if self._tracer
-            else nullcontext(None)
-        )
-        with span_cm as span:
-            if span is not None:
-                span.set_attribute("task.type", task_type)
-                if getattr(task, "id", None):
-                    span.set_attribute("task.id", str(getattr(task, "id")))
+        with self._tracer.start_as_current_span("a2a.task", context=context) as span:
+            span.set_attribute("task.type", task_type)
+            if getattr(task, "id", None):
+                span.set_attribute("task.id", str(getattr(task, "id")))
 
             record_event(
                 "a2a.task.received",
