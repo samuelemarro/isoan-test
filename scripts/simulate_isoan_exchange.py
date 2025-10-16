@@ -9,7 +9,12 @@ The simulation keeps everything within a single Python process so the in-memory
 server on its own port.
 """
 
+
 from __future__ import annotations
+
+
+import dotenv
+dotenv.load_dotenv()
 
 import argparse
 import asyncio

@@ -37,8 +37,6 @@ class TorusFlowA2AServer(A2AServer):
         task_type = metadata.get("type", "query")
         carrier = self._extract_trace_carrier(metadata)
         context = extract_trace_context(carrier)
-        print('Extracted trace carrier:', carrier)
-        print('Extracted trace context:', context)
         with self._tracer.start_as_current_span("a2a.task", context=context) as span:
             span.set_attribute("task.type", task_type)
             if getattr(task, "id", None):

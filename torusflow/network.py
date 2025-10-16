@@ -47,7 +47,6 @@ class TorusNetworkClient:
         carrier = inject_trace_headers()
         if carrier:
             payload_with_context.setdefault("telemetry", carrier)
-        print('Payload with context:', payload_with_context)
         with self._tracer.start_as_current_span("torus.invoke_agent") as span:
             span.set_attribute("agent", agent_name)
             response, metadata = fake_torus.invoke_agent(agent_name, payload_with_context)
