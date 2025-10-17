@@ -107,3 +107,10 @@ Save this as `config/research.cfg` and launch the server with
 
 The `*_kwargs` entries let you pass provider-specific options such as
 temperature, top-p, or safety settings. Values must be valid JSON objects.
+
+## Reference Configurations
+
+Sample configuration files covering basic, oversight-enabled, and research-oriented
+setups live under `docs/config_examples/`. Copy one of these templates into your
+deployment repository and adjust the model identifiers, guidance, or oversight policy
+to match your environment.

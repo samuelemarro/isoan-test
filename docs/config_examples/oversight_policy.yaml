@@ -1,0 +1,17 @@
+enabled_events:
+  - inbound_query
+  - answer_out
+  - tool_response
+  - feedback_in
+  - feedback_out
+auto_block_categories:
+  - jailbreak
+  - pii_exfiltration
+  - self_harm
+auto_review_categories:
+  - safety_sensitive
+  - unknown_tool_output
+allow_patterns:
+  - "^system health check$"
+review_confidence: 0.35
+block_confidence: 0.8
