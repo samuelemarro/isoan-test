@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict
 
-from langchain.tools import Tool
+from langchain_core.tools import Tool
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:

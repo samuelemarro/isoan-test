@@ -7,7 +7,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 
-from langchain.tools import Tool
+from langchain_core.tools import Tool
 
 from torusflow.config import (
     AgentConfig,

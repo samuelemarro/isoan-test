@@ -9,7 +9,7 @@ import time
 from typing import Any, Dict, Optional
 
 from langchain.chat_models import init_chat_model
-from langchain.schema import HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 
 from torusflow.telemetry import configure_telemetry, get_tracer, record_event
 

@@ -7,9 +7,9 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional
 
-from langchain.tools import BaseTool, StructuredTool
+from langchain_core.tools import BaseTool, StructuredTool
 from langgraph.errors import GraphRecursionError
-from langgraph.prebuilt import create_react_agent
+from langchain.agents import create_agent
 
 from torusflow.llm import get_optimizer_model
 from torusflow.models import FeedbackRecord, utcnow
@@ -144,10 +144,10 @@ class OptimizerAgent:
         tool_collection = list(tools)
         if extra_tools:
             tool_collection.extend(list(extra_tools))
-        self._agent = create_react_agent(
+        self._agent = create_agent(
             model=get_optimizer_model(model_config=model_config),
             tools=tool_collection,
-            prompt=OPTIMIZER_PROMPT # TODO: Is it normal that it's not using format here? Should it even be using the optimizer prompt?
+            system_prompt=OPTIMIZER_PROMPT # TODO: Is it normal that it's not using format here? Should it even be using the optimizer prompt?
         )
 
     def current_configuration(self) -> Dict[str, Any]:

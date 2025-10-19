@@ -7,9 +7,9 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional
 
-from langchain.tools import BaseTool, StructuredTool
+from langchain_core.tools import BaseTool, StructuredTool
 from langgraph.errors import GraphRecursionError
-from langgraph.prebuilt import create_react_agent
+from langchain.agents import create_agent
 
 from torusflow.llm import get_runner_model
 from torusflow.memory import LongTermMemory
@@ -98,10 +98,10 @@ class RunnerAgent:
         tool_collection = list(tools)
         if extra_tools:
             tool_collection.extend(list(extra_tools))
-        self._agent = create_react_agent(
+        self._agent = create_agent(
             model=get_runner_model(model_config=model_config),
             tools=tool_collection,
-            prompt=RUNNER_PROMPT,
+            system_prompt=RUNNER_PROMPT,
         )
 
     def query(
@@ -136,7 +136,7 @@ class RunnerAgent:
                 span.set_attribute("runner.guidance.size", len(state.guidance))
                 messages = [{"role": "user", "content": prompt}]
                 try:
-                    response = self._agent.invoke({"messages": messages})
+                    response = self._agent.invoke({"messages": messages })
                 except GraphRecursionError as exc:
                     span.record_exception(exc)
                     record_event(
