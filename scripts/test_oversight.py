@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional
 from pathlib import Path
 import sys
 import types
+import langchain  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -42,67 +43,6 @@ except ModuleNotFoundError:
     sys.modules["python_a2a"] = stub
 
 
-if "langchain" not in sys.modules:
-    langchain_module = types.ModuleType("langchain")
-    sys.modules["langchain"] = langchain_module
-
-    tools_module = types.ModuleType("langchain.tools")
-
-    class Tool:  # type: ignore[too-few-public-methods]
-        pass
-
-    class BaseTool:  # type: ignore[too-few-public-methods]
-        pass
-
-    class StructuredTool:
-        def __init__(self, name: str, description: str, func: Any, return_direct: bool = False) -> None:
-            self.name = name
-            self.description = description
-            self.func = func
-            self.return_direct = return_direct
-
-        @classmethod
-        def from_function(
-            cls,
-            *,
-            name: str,
-            description: str,
-            func: Any,
-            return_direct: bool = False,
-        ) -> "StructuredTool":
-            return cls(name, description, func, return_direct=return_direct)
-
-    tools_module.Tool = Tool
-    tools_module.BaseTool = BaseTool
-    tools_module.StructuredTool = StructuredTool
-    langchain_module.tools = tools_module
-    sys.modules["langchain.tools"] = tools_module
-
-    chat_models_module = types.ModuleType("langchain.chat_models")
-
-    def _init_chat_model(*args: Any, **kwargs: Any) -> Any:
-        raise RuntimeError("LangChain not installed; stub init_chat_model invoked before monkeypatch.")
-
-    chat_models_module.init_chat_model = _init_chat_model
-    langchain_module.chat_models = chat_models_module
-    sys.modules["langchain.chat_models"] = chat_models_module
-
-    schema_module = types.ModuleType("langchain.schema")
-
-    class _Message:
-        def __init__(self, content: str) -> None:
-            self.content = content
-
-    class HumanMessage(_Message):
-        pass
-
-    class SystemMessage(_Message):
-        pass
-
-    schema_module.HumanMessage = HumanMessage
-    schema_module.SystemMessage = SystemMessage
-    sys.modules["langchain.schema"] = schema_module
-
 if "langchain_core.language_models.chat_models" not in sys.modules:
     lc_core_module = types.ModuleType("langchain_core.language_models.chat_models")
 
@@ -130,43 +70,6 @@ if "langgraph.prebuilt" not in sys.modules:
     prebuilt_module.create_react_agent = _create_react_agent
     sys.modules["langgraph.prebuilt"] = prebuilt_module
 
-
-if "torusflow.telemetry" not in sys.modules:
-    telemetry_module = types.ModuleType("torusflow.telemetry")
-
-    def configure_telemetry(*, service_name: str = "torusflow", enable_console_exporter: bool = True) -> bool:
-        return True
-
-    def get_tracer(name: Optional[str] = None) -> Any:
-        return None
-
-    def get_meter(name: Optional[str] = None) -> Any:
-        return None
-
-    def record_event(name: str, attributes: Optional[Dict[str, Any]] = None) -> None:
-        return None
-
-    def inject_trace_headers() -> Dict[str, str]:
-        return {}
-
-    def extract_trace_context(carrier: Optional[Dict[str, Any]]) -> Any:
-        return {}
-
-    telemetry_module.configure_telemetry = configure_telemetry
-    telemetry_module.get_tracer = get_tracer
-    telemetry_module.get_meter = get_meter
-    telemetry_module.record_event = record_event
-    telemetry_module.inject_trace_headers = inject_trace_headers
-    telemetry_module.extract_trace_context = extract_trace_context
-    telemetry_module.__all__ = [
-        "configure_telemetry",
-        "get_tracer",
-        "get_meter",
-        "record_event",
-        "inject_trace_headers",
-        "extract_trace_context",
-    ]
-    sys.modules["torusflow.telemetry"] = telemetry_module
 
 from torusflow.isoan_agent import ISOANAgent
 from torusflow.optimizer import OptimizerOutcome

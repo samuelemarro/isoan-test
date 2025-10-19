@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import dotenv
+dotenv.load_dotenv()
+
 import os
 
 from python_a2a import run_server

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import dotenv
+dotenv.load_dotenv()
+
 from pprint import pprint
 
 import sys
