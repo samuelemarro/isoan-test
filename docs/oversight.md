@@ -21,7 +21,7 @@ enforcement once confident in the signal.
 
 ## Enabling Oversight
 
-1. Install dependencies (already included via `pyyaml` in `requirements.txt`).
+1. Install dependencies with `uv sync` (ensures `pyyaml` and related packages are present).
 2. Supply provider credentials for the chosen oversight model (e.g. `ANTHROPIC_API_KEY`).
 3. Add an `[oversight]` section to your config or supply one at runtime:
 

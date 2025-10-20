@@ -22,19 +22,18 @@ instrumentation, and a root probe scheduler for continuous verification.
 
 ## Requirements
 - Python 3.10+
-- Base dependencies listed in `requirements.txt`. Install any model provider
-  SDKs you plan to use (for example OpenAI or Anthropic clients).
+- [uv](https://github.com/astral-sh/uv) for environment and dependency management. Install it via the official installer: `curl -Ls https://astral.sh/uv/install.sh | sh`.
+- Any model provider SDKs you plan to use (for example OpenAI or Anthropic clients).
 
 ## Quick Start
-1. Create and activate a virtual environment:
+1. Create the project environment and install dependencies:
    ```bash
-   python -m venv venv
-   source venv/bin/activate
-   pip install -U pip
+   uv sync
    ```
-2. Install dependencies:
+   This creates `.venv/` (if absent) and syncs it with `pyproject.toml` + `uv.lock`.
+2. Activate the environment (optional; you can also rely on `uv run` to manage activation automatically):
    ```bash
-   pip install -r requirements.txt
+   source .venv/bin/activate
    ```
 3. Provide LLM provider credentials if needed, for example:
    ```bash
@@ -42,7 +41,7 @@ instrumentation, and a root probe scheduler for continuous verification.
    ```
 4. Run the default ISOAN agent HTTP server:
    ```bash
-   python main.py
+   uv run python main.py
    ```
 
 By default the server listens on port 5000 and advertises

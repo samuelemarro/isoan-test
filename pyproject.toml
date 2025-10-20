@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "torusflow-isoan"
+version = "0.2.0"
+description = "TorusFlow ISOAN agent runtime with Runner/Optimizer coordination and optional oversight."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+authors = [
+  { name = "Samuele Marro" }
+]
+keywords = ["agents", "torus", "langchain", "llm", "isoan"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Topic :: Software Development :: Libraries :: Application Frameworks",
+]
+dependencies = [
+  "langchain",
+  "langgraph",
+  "python-a2a",
+  "python-dotenv",
+  "opentelemetry-api",
+  "opentelemetry-sdk",
+  "opentelemetry-exporter-otlp",
+  "opentelemetry-distro",
+  "pyyaml",
+  "langchain-openai>=1.0.1",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest",
+]
+
+[project.urls]
+Homepage = "https://github.com/samuelemarro/torusflow"
+Repository = "https://github.com/samuelemarro/torusflow"
+Documentation = "https://github.com/samuelemarro/torusflow/tree/main/docs"
+
+[tool.setuptools.packages.find]
+include = ["torusflow*"]
+exclude = ["tests*", "torusflow-test*"]

@@ -9,4 +9,9 @@ __pycache__/
 .idea/
 .vscode/
 venv/**
+.venv/
 .env
+.torusflow/*
+torusflow-test/*
+*.egg-info/
+dist/

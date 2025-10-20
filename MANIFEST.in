@@ -1,0 +1,4 @@
+include LICENSE
+include README.md
+recursive-include docs *.md *.cfg *.yaml *.yml
+recursive-include scripts *.py
