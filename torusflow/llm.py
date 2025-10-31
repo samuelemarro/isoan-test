@@ -20,7 +20,7 @@ def build_chat_model(
     try:
         return init_chat_model(model_name, **model_kwargs)
     except Exception as exc:  # pragma: no cover - surface configuration issues clearly
-        raise RuntimeError(f"Failed to initialise chat model '{model_name}': {exc}")
+        raise RuntimeError(f"Failed to initialise chat model '{model_name}': {exc}. Note: if you are installing packages, make sure you install them with `uv pip install`, rather than `pip install`")
 
 
 def get_runner_model(*, model_config: Optional[Mapping[str, object]] = None) -> BaseChatModel:
