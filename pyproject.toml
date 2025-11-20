@@ -26,6 +26,8 @@ dependencies = [
   "langgraph",
   "python-a2a",
   "python-dotenv",
+  "fastapi",
+  "uvicorn",
   "opentelemetry-api",
   "opentelemetry-sdk",
   "opentelemetry-exporter-otlp",

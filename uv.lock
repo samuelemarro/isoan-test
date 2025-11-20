@@ -2197,6 +2197,7 @@ name = "torusflow-isoan"
 version = "0.2.0"
 source = { editable = "." }
 dependencies = [
+    { name = "fastapi" },
     { name = "langchain" },
     { name = "langchain-openai" },
     { name = "langgraph" },
@@ -2207,6 +2208,7 @@ dependencies = [
     { name = "python-a2a" },
     { name = "python-dotenv" },
     { name = "pyyaml" },
+    { name = "uvicorn" },
 ]
 
 [package.optional-dependencies]
@@ -2216,6 +2218,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "fastapi" },
     { name = "langchain" },
     { name = "langchain-openai", specifier = ">=1.0.1" },
     { name = "langgraph" },
@@ -2227,6 +2230,7 @@ requires-dist = [
     { name = "python-a2a" },
     { name = "python-dotenv" },
     { name = "pyyaml" },
+    { name = "uvicorn" },
 ]
 provides-extras = ["dev"]
 
