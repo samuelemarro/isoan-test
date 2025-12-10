@@ -1,12 +1,8 @@
 """Spin up multiple TorusFlow ISOAN agents and simulate cross-agent exchanges.
 
-This script launches two TorusFlow A2A servers on different local ports, registers
-proxy handlers so they can query one another through the shared Torus network,
-and exercises the query + feedback flows end-to-end.
-
-The simulation keeps everything within a single Python process so the in-memory
-`fake_torus` bindings are shared across the agents while still exposing each
-server on its own port.
+This script launches two TorusFlow A2A servers on different local ports,
+registers them with the Torus registry server, and exercises the query +
+feedback flows end-to-end.
 """
 
 
@@ -20,12 +16,13 @@ import argparse
 import asyncio
 import contextlib
 import json
+import os
 import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Callable, Dict, Optional
+from typing import Dict, Optional
 
 import requests
 import sys
@@ -35,8 +32,6 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from python_a2a.client.http import A2AClient
-from python_a2a.models.content import TextContent
-from python_a2a.models.message import Message, MessageRole
 from python_a2a.models.task import Task
 from python_a2a.server.http import create_flask_app
 from torusflow.agent_interface import TorusFlowA2AServer
@@ -45,7 +40,7 @@ from torusflow.models import AgentMetadata
 from torusflow.network import TorusNetworkClient
 from torusflow.state import SharedStateManager
 from torusflow.storage import ConversationRepository, SharedStateRepository
-from torusflow.telemetry import configure_telemetry, inject_trace_headers
+from torusflow.telemetry import configure_telemetry
 from werkzeug.serving import BaseWSGIServer, make_server
 
 
@@ -106,54 +101,15 @@ def wait_until_ready(port: int, *, timeout: int = 10) -> None:
     raise RuntimeError(f"Server on port {port} did not become ready within {timeout}s")
 
 
-def register_proxy(agent_name: str, port: int) -> Callable[[Dict[str, object]], str]:
-    client = A2AClient(f"http://127.0.0.1:{port}/a2a", timeout=600)
+def register_remote_agent(agent_name: str, port: int) -> None:
     metadata = AgentMetadata(
         name=agent_name,
-        description=f"Proxy for {agent_name} ISOAN server exposed over HTTP.",
+        description=f"{agent_name} ISOAN server exposed over HTTP.",
         capabilities=["query", "feedback", "optimizer"],
         endpoint=f"http://127.0.0.1:{port}/a2a",
     )
-
-    def handler(payload: Dict[str, object]) -> str:
-        message_obj = payload.get("message") if isinstance(payload, dict) else payload
-        if isinstance(message_obj, dict):
-            text = (
-                message_obj.get("text")
-                or message_obj.get("message")
-                or message_obj.get("content", {}).get("text")
-            )
-            if text is None:
-                text = json.dumps(message_obj)
-        else:
-            text = str(message_obj)
-
-        metadata: Dict[str, object] = {"type": "query"}
-        telemetry_carrier = payload.get("telemetry") if isinstance(payload, dict) else None
-        if isinstance(telemetry_carrier, dict) and telemetry_carrier:
-            metadata["telemetry"] = telemetry_carrier
-        else:
-            injected = inject_trace_headers()
-            if injected:
-                metadata["telemetry"] = injected
-
-        print(f"Proxying message to {agent_name}:", text, "which is at port", port)
-        task = asyncio.run(
-            send_task(
-                client,
-                text=text,
-                metadata=metadata,
-            )
-        )
-        for artifact in task.artifacts or []:
-            for part in artifact.get("parts", []):
-                if isinstance(part, dict) and part.get("type") == "text":
-                    return str(part.get("text", ""))
-        return ""
-
     network = TorusNetworkClient()
-    network.register_agent(metadata, handler)
-    return handler
+    network.register_agent(metadata)
 
 
 async def send_task(client: A2AClient, *, text: str, metadata: Optional[Dict[str, object]] = None) -> Task:
@@ -180,13 +136,28 @@ def format_task(task: Task) -> str:
 
 
 def orchestrate_exchange(alpha: RunningAgent, beta: RunningAgent) -> None:
-    register_proxy("ISOAN Alpha", alpha.port)
-    register_proxy("ISOAN Beta", beta.port)
+    register_remote_agent("ISOAN Alpha", alpha.port)
+    register_remote_agent("ISOAN Beta", beta.port)
+
+    catalog = TorusNetworkClient().list_agents()
+    available = set(catalog.keys())
 
     alpha.state_manager.refresh_from_network()
-    alpha.state_manager.set_accessible_agents(["ISOAN Beta", "Weather Agent"])
+    alpha_allowed = [name for name in ("ISOAN Beta",) if name in available]
+    alpha.state_manager.update_access_policy(
+        whitelist=alpha_allowed,
+        blacklist=None,
+        static_agent_list=True,
+    )
+    alpha.state_manager.set_accessible_agents(alpha_allowed)
     beta.state_manager.refresh_from_network()
-    beta.state_manager.set_accessible_agents(["ISOAN Alpha", "News Agent"])
+    # Avoid mutual recursion loops by keeping Beta's accessible list empty.
+    beta.state_manager.update_access_policy(
+        whitelist=[],
+        blacklist=None,
+        static_agent_list=True,
+    )
+    beta.state_manager.set_accessible_agents([])
 
     alpha_client = A2AClient(f"http://127.0.0.1:{alpha.port}/a2a", timeout=600)
     beta_client = A2AClient(f"http://127.0.0.1:{beta.port}/a2a", timeout=600)
@@ -223,7 +194,7 @@ def orchestrate_exchange(alpha: RunningAgent, beta: RunningAgent) -> None:
     beta_task = asyncio.run(
         send_task(
             beta_client,
-            text="Could you ask Alpha to retrieve the news?",
+            text="Provide a short status update in one sentence.",
             metadata={"type": "query"},
         )
     )
@@ -236,7 +207,17 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Simulate TorusFlow ISOAN exchanges")
     parser.add_argument("--alpha-port", type=int, default=6100, help="Port for the Alpha agent")
     parser.add_argument("--beta-port", type=int, default=6200, help="Port for the Beta agent")
+    parser.add_argument(
+        "--torus-url",
+        type=str,
+        default=os.getenv("TORUSFLOW_TORUS_URL", ""),
+        help="Base URL for the Torus registry server (e.g. http://127.0.0.1:7300).",
+    )
     args = parser.parse_args()
+
+    if not args.torus_url:
+        raise RuntimeError("Set TORUSFLOW_TORUS_URL or pass --torus-url to use the registry server.")
+    os.environ["TORUSFLOW_TORUS_URL"] = args.torus_url
 
     with TemporaryDirectory(prefix="torusflow-alpha-") as alpha_dir, TemporaryDirectory(prefix="torusflow-beta-") as beta_dir:
         alpha_agent = build_isoan_agent("alpha", args.alpha_port, Path(alpha_dir))

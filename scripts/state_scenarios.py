@@ -6,6 +6,7 @@ import dotenv
 dotenv.load_dotenv()
 
 from pprint import pprint
+import requests
 
 import sys
 from pathlib import Path
@@ -14,8 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from torusflow.fake_torus import register_agent
 from torusflow.isoan_agent import ISOANAgent
+from torusflow.network import TorusNetworkClient
 from torusflow.state import SharedStateManager
 
 
@@ -28,34 +29,55 @@ def print_state(title: str, manager: SharedStateManager) -> None:
         print(f"  - {name}: {weight:.2f}")
 
 
+def _reachable_agents(catalog) -> list[str]:
+    reachable: list[str] = []
+    for name, metadata in catalog.items():
+        endpoint = getattr(metadata, "endpoint", None)
+        if not endpoint:
+            continue
+        try:
+            response = requests.get(f"{endpoint}?format=json", timeout=1)
+            if response.status_code == 200:
+                reachable.append(name)
+        except requests.RequestException:
+            continue
+    return reachable
+
+
 def main() -> None:
+    catalog = TorusNetworkClient().list_agents()
+    if not catalog:
+        print("No agents registered in the Torus registry server; skipping scenario.")
+        return
+    reachable = _reachable_agents(catalog)
+    agent_names = reachable or list(catalog.keys())
+    primary = agent_names[0]
+    secondary = agent_names[1] if len(agent_names) > 1 else agent_names[0]
+    accessible = reachable[:2] if reachable else []
+
     manager = SharedStateManager()
     print_state("Initial state", manager)
 
-    # Boost News Agent, reduce Weather Agent.
-    manager.update_agent_weight("News Agent", 2.5)
-    manager.update_agent_weight("Weather Agent", 0.75)
+    # Boost a primary agent and reduce a secondary agent.
+    manager.update_agent_weight(primary, 2.5)
+    if secondary != primary:
+        manager.update_agent_weight(secondary, 0.75)
     print_state("After weight adjustments", manager)
 
     # Restrict accessible agents to emphasise the changes.
-    manager.set_accessible_agents(["News Agent", "Knowledge Agent"])
+    if accessible:
+        manager.set_accessible_agents(accessible)
+    else:
+        manager.set_accessible_agents([])
     print_state("Accessible agents narrowed", manager)
 
-    # Register a temporary analytics agent and refresh the catalogue.
-    register_agent(
-        {
-            "name": "Analytics Agent",
-            "description": "Summarises telemetry and optimisation metrics.",
-            "capabilities": ["analytics", "report"],
-        },
-        handler=lambda payload: {
-            "summary": "Telemetry steady.",
-            "input": payload.get("message"),
-        },
-    )
+    # Refresh the catalogue after registry updates.
     manager.refresh_from_network()
-    manager.set_accessible_agents(["Analytics Agent", "News Agent"])
-    print_state("After introducing Analytics Agent", manager)
+    if accessible:
+        manager.set_accessible_agents(accessible)
+    else:
+        manager.set_accessible_agents([])
+    print_state("After refreshing catalogue", manager)
 
     # Run a query using the updated configuration to observe behaviour.
     agent = ISOANAgent(state_manager=manager)

@@ -7,7 +7,8 @@ flows without wiring TorusFlow into a larger stack.
 
 Spin up two ISOAN agents on separate ports and run a full query → feedback loop.
 This is useful for validating telemetry output and ensuring configuration files
-are honoured end-to-end.
+are honoured end-to-end. Requires a running Torus registry server (set
+`TORUSFLOW_TORUS_URL`).
 
 ```
 venv/bin/python	scripts/simulate_isoan_exchange.py --alpha-port 6201 --beta-port 6202
@@ -23,8 +24,7 @@ The script:
 1. Prints the initial agent catalogue and weights.
 2. Boosts the weight of the News Agent and reduces the Weather Agent weight.
 3. Switches the accessible agent roster.
-4. Registers a temporary agent with the fake Torus network, refreshes state,
-   then drops it again.
+4. Refreshes state from the Torus registry.
 5. Runs a sample query through `ISOANAgent` so you can observe the impact of the
    changes.
 
@@ -33,9 +33,8 @@ venv/bin/python scripts/state_scenarios.py
 ```
 
 Feel free to fork these scripts to simulate more complex behaviours (e.g.
-feedback cascades, guidance updates). They intentionally avoid network calls
-beyond the in-memory `fake_torus` module so they run quickly in development
-environments.
+feedback cascades, guidance updates). They assume access to a Torus registry
+server rather than in-memory stubs.
 
 ## `run_root_server.py`
 

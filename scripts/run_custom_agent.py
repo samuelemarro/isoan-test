@@ -7,6 +7,9 @@ from pathlib import Path
 from typing import Any, Dict
 
 from langchain_core.tools import Tool
+import dotenv
+
+dotenv.load_dotenv()
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -52,8 +55,8 @@ def main() -> None:
             "version": "1.0.0",
         },
         "models": {
-            "runner": "openai:gpt-4o-mini",
-            "optimizer": "openai:gpt-4o-mini",
+            "runner": "openai:gpt-5-mini",
+            "optimizer": "openai:gpt-5-mini",
             "runner_kwargs": {"temperature": 0.2},
             "optimizer_kwargs": {"temperature": 0.1},
         },
