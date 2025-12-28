@@ -52,7 +52,7 @@ def test_oversight_service_handles_invalid_response(monkeypatch):
             return SimpleNamespace(content="not-json")
 
     monkeypatch.setattr("torusflow.oversight.service.init_chat_model", lambda *args, **kwargs: BrokenModel())
-    service = OversightService(model="openai:gpt-4o-mini")
+    service = OversightService(model="openai:gpt-5-mini")
     context = OversightContext(event_type="answer_out", conversation_id="conv")
     decision = service.scan("benign text", context)
     assert decision.action == "review"

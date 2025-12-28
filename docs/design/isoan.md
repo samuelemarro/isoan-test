@@ -46,7 +46,7 @@ interact with TorusFlow.
 
 `merge_agent_configs` applies overrides field-by-field, allowing partial updates
 without clobbering unspecified defaults. Model identifiers follow the
-`provider:model` format consumed by LangChain (`openai:gpt-4o-mini`, etc.).
+`provider:model` format consumed by LangChain (`openai:gpt-5-mini`, etc.).
 
 After merging:
 

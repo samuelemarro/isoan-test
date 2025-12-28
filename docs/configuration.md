@@ -24,7 +24,7 @@ The configuration file supports three optional sections.
 
 | Key | Description |
 |-----|-------------|
-| `runner` | Model spec string for the Runner (e.g., `openai:gpt-4o-mini`). |
+| `runner` | Model spec string for the Runner (e.g., `openai:gpt-5-mini`). |
 | `optimizer` | Model spec string for the Optimizer. |
 | `runner_kwargs` | Optional JSON-serialised mapping of extra kwargs for the Runner LLM (e.g. `{"temperature": 0.3}`). |
 | `optimizer_kwargs` | Optional JSON-serialised mapping of extra kwargs for the Optimizer LLM. |
@@ -86,8 +86,8 @@ version = 1.1.0
 description = Research assistant focused on news synthesis.
 
 [models]
-runner = openai:gpt-4o-mini
-optimizer = openai:gpt-4o-mini
+runner = openai:gpt-5-mini
+optimizer = openai:gpt-5-mini
 runner_kwargs = {"temperature": 0.3, "top_p": 0.9}
 optimizer_kwargs = {"temperature": 0.1}
 

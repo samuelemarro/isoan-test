@@ -63,7 +63,7 @@ def test_merge_agent_configs_overrides_model_and_events():
     override = AgentConfig(
         oversight=OversightConfig(
             enabled=True,
-            model="openai:gpt-4o-mini",
+            model="openai:gpt-5-mini",
             enabled_events=["answer_out"],
             kwargs={"foo": "override", "baz": "qux"},
         ),
@@ -72,7 +72,7 @@ def test_merge_agent_configs_overrides_model_and_events():
 
     merged = merge_agent_configs(base, override)
     assert merged.oversight.enabled is True
-    assert merged.oversight.model == "openai:gpt-4o-mini"
+    assert merged.oversight.model == "openai:gpt-5-mini"
     # override enabled_events should replace base when provided
     assert merged.oversight.enabled_events == ["answer_out"]
     # kwargs merged with override taking precedence

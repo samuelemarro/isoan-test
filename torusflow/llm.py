@@ -24,8 +24,8 @@ def build_chat_model(
 
 
 def get_runner_model(*, model_config: Optional[Mapping[str, object]] = None) -> BaseChatModel:
-    return build_chat_model("openai:gpt-4o-mini", settings=model_config)
+    return build_chat_model("openai:gpt-5-mini", settings=model_config)
 
 
 def get_optimizer_model(*, model_config: Optional[Mapping[str, object]] = None) -> BaseChatModel:
-    return build_chat_model("openai:gpt-4o-mini", settings=model_config)
+    return build_chat_model("openai:gpt-5-mini", settings=model_config)
